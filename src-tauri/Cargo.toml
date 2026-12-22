@@ -75,3 +75,12 @@ tauri-runtime = "=2.12.3"
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry"] }
 wry = { version = "=0.57.2", default-features = false }
+
+# APK debug Android: buang simbol debug native agar .so tidak ratusan MB
+# (APK 353 MB gagal terpasang di HP). Fungsi aplikasi tidak berubah.
+[profile.dev]
+debug = 0
+strip = "debuginfo"
+
+[profile.release]
+strip = "debuginfo"
