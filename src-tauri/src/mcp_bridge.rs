@@ -1768,7 +1768,7 @@ impl LocalMcpServerRuntime {
     // Mode lokal aman: local MCP tidak pernah dijalankan.
     next_cfg.enabled = false;
     next_cfg.token.clear();
-    let _ = (app, mgr);
+    let _ = (&app, &mgr);
     let _guard = self.lifecycle_lock.lock().await;
     self.stop();
     if let Some(prev) = self.server_handle.lock().await.take() {

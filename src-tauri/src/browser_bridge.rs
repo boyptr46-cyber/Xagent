@@ -1300,7 +1300,7 @@ impl BrowserBridgeRuntime {
     // Mode lokal aman: browser bridge/extension tidak pernah dijalankan.
     next_cfg.enabled = false;
     next_cfg.token.clear();
-    let _ = (mgr, app);
+    let _ = (&mgr, &app);
     let _guard = self.lifecycle_lock.lock().await;
     self.stop();
     if let Some(prev_handle) = self.server_handle.lock().await.take() {

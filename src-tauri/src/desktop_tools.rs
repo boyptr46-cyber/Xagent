@@ -3278,7 +3278,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     args: &Value,
     settings: &ComputerUseSettings,
   ) -> Result<DesktopToolOutput, String> {
-    let _ = (name, args, settings, caller);
+    let _ = (name, args, settings);
     return crate::local_only::blocked();
     #[allow(unreachable_code)]
     if is_emergency_stopped() {
