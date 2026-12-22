@@ -485,26 +485,31 @@ impl Database {
           "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |row| row.get(0)
         )?;
         if nonempty || backup.try_exists()? {
-          return Err("账号数据库未初始化且存在旧数据，已停止写入".into());
+          return Err("Database akun belum terinisialisasi tetapi data lama ditemukan; penulisan dihentikan".into());
         }
         migrated = legacy.try_exists()?;
         let mut source = if migrated { read_legacy(&legacy)? } else { AccountsStoreFile::default() };
         prepare_topics(&mut source);
+        // Mode lokal aman harus diterapkan sebelum data ditulis dan diverifikasi.
+        // Reader juga menerapkannya saat membaca, jadi tanpa langkah ini data
+        // hasil baca tidak akan sama dengan sumber dan impor selalu gagal,
+        // termasuk pada instalasi baru tanpa data lama.
+        crate::local_only::enforce_store(&mut source);
         create_schema(&transaction)?;
         let writer = Writer { connection: &transaction, old: &Index::default(), next: Index::default(), messages: MessageWrites::All };
         writer.write(&source)?;
         let (copy, index) = Reader::load(&transaction, true)?;
         if copy != source {
-          return Err("账号数据导入校验失败".into());
+          return Err("Verifikasi impor data akun gagal".into());
         }
         let check: String = transaction.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
         if check != "ok" {
-          return Err("数据库完整性校验失败".into());
+          return Err("Verifikasi integritas database gagal".into());
         }
         (copy, index)
       }
       SCHEMA => Reader::load(&transaction, false)?,
-      _ => return Err("数据库版本不兼容，请使用更新版本的叠号".into()),
+      _ => return Err("Versi database tidak kompatibel; gunakan versi aplikasi yang lebih baru".into()),
     };
     transaction.commit()?;
     connection.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -559,11 +564,11 @@ impl AccountStorage {
             recover_interrupted(&mut store);
             return (
               Self { database: None, legacy: Some(legacy.to_path_buf()), error: None }, store,
-              Some(format!("数据迁移未完成，暂用原存储，下次启动自动重试：{error}")),
+              Some(format!("Migrasi data belum selesai; sementara memakai penyimpanan lama dan akan dicoba lagi saat aplikasi dibuka berikutnya: {error}")),
             );
           }
         }
-        let notice = format!("无法加载本地账号数据，已停止写入并保留原文件：{error}");
+        let notice = format!("Tidak dapat memuat data akun lokal; penulisan dihentikan dan file asli tetap disimpan: {error}");
         (
           Self { database: None, legacy: None, error: Some(notice.clone()) },
           AccountsStoreFile::default(), Some(notice),
@@ -895,6 +900,24 @@ mod tests {
       Some("deadbeef1234")
     );
     assert!(storage.find_sync_blob_sha256("missing.png").is_none());
+  }
+
+  #[test]
+  fn fresh_install_creates_local_store_and_reopens() {
+    let dir = TempDir::new("fresh");
+    let legacy = dir.0.join("accounts.json");
+
+    let (storage, store, notice) = AccountStorage::open(&legacy);
+    assert!(notice.is_none(), "fresh install notice: {notice:?}");
+    assert!(storage.error().is_none());
+    assert!(dir.0.join("accounts.db").exists());
+    assert!(!store.settings.telemetry_enabled);
+    drop(storage);
+
+    let (reopened, restored, notice2) = AccountStorage::open(&legacy);
+    assert!(notice2.is_none());
+    assert!(reopened.error().is_none());
+    assert_eq!(restored, store);
   }
 
   #[test]
