@@ -398,14 +398,8 @@ fn is_allowed_server_base(raw: &str) -> Option<String> {
 }
 
 pub fn resolve_welfare_base_url(fallback_url: Option<&str>) -> Option<(String, bool)> {
-  if let Some(official) = crate::self_hosted_sync::official_server_url() {
-    if let Some(clean) = is_allowed_server_base(&official) {
-      return Some((clean, true));
-    }
-  }
-  if let Some(fb) = fallback_url.and_then(is_allowed_server_base) {
-    return Some((fb, false));
-  }
+  // Mode lokal aman: sponsor, lotere, dan akun pengembang diblokir.
+  let _ = fallback_url;
   None
 }
 
@@ -1069,6 +1063,8 @@ pub async fn claim_lottery_win(
   token: &str,
   win_id: &str,
 ) -> Result<LotteryWinItem, String> {
+  let _ = (base_url, token);
+  return crate::local_only::blocked();
   let clean_base = is_allowed_server_base(base_url)
     .ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_id = win_id.trim();
@@ -1128,6 +1124,8 @@ pub async fn join_lottery(
   token: &str,
   round_id: Option<String>,
 ) -> Result<LotteryJoinResult, String> {
+  let _ = (base_url, token);
+  return crate::local_only::blocked();
   let clean_base = is_allowed_server_base(base_url)
     .ok_or_else(|| "服务端地址无效".to_string())?;
   let client = shared_http_client()?;
@@ -1168,6 +1166,8 @@ pub async fn send_account_email_code(
   token: &str,
   email: &str,
 ) -> Result<String, String> {
+  let _ = (base_url, token);
+  return crate::local_only::blocked();
   let clean_base = is_allowed_server_base(base_url)
     .ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_email = email.trim();
@@ -1202,6 +1202,7 @@ pub async fn bind_account_email(
   email: &str,
   code: &str,
 ) -> Result<String, String> {
+  return crate::local_only::blocked();
   let clean_base = is_allowed_server_base(base_url)
     .ok_or_else(|| "服务端地址无效".to_string())?;
   let clean_email = email.trim();

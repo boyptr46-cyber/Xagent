@@ -22,12 +22,9 @@ const PRO_PUBLIC_KEY_B64: &str = match option_env!("DIEHAO_PRO_PUBLIC_KEY_B64") 
 const ADAPTER_SIGN_PREFIX: &str = "DHADP1";
 
 fn server_base_url() -> Option<String> {
-  let clean = RAW_SERVER_URL.trim().trim_end_matches('/');
-  if clean.starts_with("https://") || clean.starts_with("http://") {
-    Some(clean.to_string())
-  } else {
-    None
-  }
+  // Mode lokal aman: adapter situs jarak jauh tidak pernah diunduh.
+  let _ = (RAW_SERVER_URL, PRO_PUBLIC_KEY_B64);
+  None
 }
 
 pub fn has_server_configured() -> bool {

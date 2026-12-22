@@ -100,9 +100,8 @@ interface LocalExtensionModule {
   extensions?: DesktopExtension[];
 }
 
-const localModules = import.meta.glob<LocalExtensionModule>("./local/index.ts", {
-  eager: true,
-});
+// Mode lokal aman: overlay Pro tertutup tidak pernah dimuat.
+const localModules: Record<string, LocalExtensionModule> = {};
 
 const loadedExtensions: DesktopExtension[] = [];
 for (const mod of Object.values(localModules)) {

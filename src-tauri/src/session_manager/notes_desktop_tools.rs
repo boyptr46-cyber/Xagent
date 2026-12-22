@@ -2587,6 +2587,9 @@ impl SessionManager {
     app: &AppHandle,
     enabled: bool,
   ) -> Result<ManagerSnapshot, String> {
+    if enabled {
+      return crate::local_only::blocked();
+    }
     self.protocol_capture.store(enabled, Ordering::SeqCst);
     #[cfg(desktop)]
     let wv_labels: Vec<String> = {
@@ -2633,6 +2636,7 @@ impl SessionManager {
     &self,
     app: &AppHandle,
   ) -> Result<ExportProtocolCaptureResponse, String> {
+    return crate::local_only::blocked();
     #[cfg(not(desktop))]
     {
       let _ = app;
@@ -3733,6 +3737,7 @@ impl SessionManager {
     let target_lang_name = match target_lang {
       "zh-CN" | "zh" => "简体中文",
       "zh-TW" => "繁體中文",
+      "id" | "id-ID" => "Bahasa Indonesia",
       "en" | "en-US" => "English",
       "ja" => "日本語",
       "ko" => "한국어",
@@ -3787,7 +3792,10 @@ impl SessionManager {
         .await;
     }
 
-    // Default: "free" translation endpoint
+    // Mode lokal aman: endpoint terjemahan gratis pihak ketiga diblokir.
+    return Err("Terjemahan gratis pihak ketiga diblokir. Pilih akun AI atau API yang Anda tentukan di pengaturan.".to_string());
+    #[allow(unreachable_code)]
+    // Default lama: "free" translation endpoint
     let relay_proxy_cfg = if relay_enabled {
       let sidecar_proxy = crate::singbox_sidecar::get_relay_local_proxy();
       if sidecar_proxy.is_some() {

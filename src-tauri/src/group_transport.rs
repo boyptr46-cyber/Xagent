@@ -650,6 +650,9 @@ where
   FP: FnMut(u8, u8, String, String),
   FA: FnMut(DirectApprovalRequest) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>,
 {
+  if include_desktop_tools || mcp_servers.iter().any(|server| server.enabled) {
+    return crate::local_only::blocked();
+  }
   use crate::desktop_tools::{
     classify_tool_risk, desktop_tool_schemas, is_emergency_stopped,
     reset_emergency_stop, summarize_tool_call, DesktopToolRisk,
@@ -1317,6 +1320,9 @@ pub async fn execute_local_cli_turn<F>(
 where
   F: FnMut(String),
 {
+  let _ = (agent, full_prompt, &mut on_progress);
+  return crate::local_only::blocked();
+  #[allow(unreachable_code)]
   let (final_args, stdin_payload) = build_cli_args_and_stdin(&agent.args, full_prompt);
   let mut cmd = Command::new(&agent.command);
   cmd.args(&final_args);

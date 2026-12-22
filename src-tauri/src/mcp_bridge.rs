@@ -509,6 +509,9 @@ fn extract_raw_tools(result: &Value) -> Vec<(String, String, Value)> {
 }
 
 pub async fn list_server_tools(cfg: &McpServerConfig) -> Result<Vec<McpDiscoveredToolInfo>, String> {
+  let _ = cfg;
+  return crate::local_only::blocked();
+  #[allow(unreachable_code)]
   let result = mcp_jsonrpc_call(cfg, "tools/list", json!({}), MCP_DISCOVER_TIMEOUT).await?;
   Ok(
     extract_raw_tools(&result)
@@ -627,6 +630,10 @@ impl McpClientPool {
     &self,
     servers: &[McpServerConfig],
   ) -> (Vec<Value>, HashMap<String, DiscoveredMcpBinding>, Vec<String>) {
+    // Mode lokal aman: MCP eksternal tidak pernah didiscovery/dijalankan.
+    let _ = servers;
+    return (Vec::new(), HashMap::new(), Vec::new());
+    #[allow(unreachable_code)]
     let enabled: Vec<McpServerConfig> = servers.iter().filter(|s| s.enabled).cloned().collect();
     if enabled.is_empty() {
       return (Vec::new(), HashMap::new(), Vec::new());
@@ -677,6 +684,9 @@ impl McpClientPool {
     binding: &DiscoveredMcpBinding,
     arguments: Value,
   ) -> Result<String, String> {
+    let _ = (binding, arguments);
+    return crate::local_only::blocked();
+    #[allow(unreachable_code)]
     let params = json!({
       "name": binding.remote_name,
       "arguments": arguments,
@@ -1755,6 +1765,10 @@ impl LocalMcpServerRuntime {
     mgr: Arc<SessionManager>,
     mut next_cfg: LocalMcpServerConfig,
   ) {
+    // Mode lokal aman: local MCP tidak pernah dijalankan.
+    next_cfg.enabled = false;
+    next_cfg.token.clear();
+    let _ = (app, mgr);
     let _guard = self.lifecycle_lock.lock().await;
     self.stop();
     if let Some(prev) = self.server_handle.lock().await.take() {
@@ -1763,9 +1777,7 @@ impl LocalMcpServerRuntime {
     if next_cfg.port < 1024 {
       next_cfg.port = default_local_mcp_port();
     }
-    if next_cfg.token.trim().is_empty() {
-      next_cfg.token = generate_bridge_token();
-    }
+    next_cfg.token.clear();
     if let Ok(mut g) = self.config.lock() {
       *g = next_cfg.clone();
     }

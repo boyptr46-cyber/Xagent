@@ -1197,7 +1197,8 @@ impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     crate::observability::init(app_data_dir.clone());
     let mut loaded = load_or_migrate_store(&app_data_dir.join("accounts.json"));
-    crate::observability::set_telemetry_enabled(loaded.store.settings.telemetry_enabled);
+    crate::local_only::enforce_store(&mut loaded.store);
+    crate::observability::set_telemetry_enabled(false);
     crate::observability::log_event(
       "INFO",
       "app",
@@ -1208,24 +1209,7 @@ impl SessionManager {
         std::env::consts::ARCH
       ),
     );
-    crate::observability::record_feature("app.launch");
-    let mut startup_store_dirty = false;
-    let prev_device_id = loaded.store.settings.webdav.sync_device_id.clone();
-    let _local_device_id = loaded.store.settings.webdav.ensure_device_id();
-    if loaded.store.settings.webdav.sync_device_id != prev_device_id {
-      startup_store_dirty = true;
-    }
-    #[cfg(desktop)]
-    {
-      let local_device_name = crate::self_hosted_sync::default_device_name();
-      for ext in &mut loaded.store.external_agents {
-        if ext.requires_host_binding() && ext.host_device_id.is_none() {
-          ext.host_device_id = Some(_local_device_id.clone());
-          ext.host_device_name = Some(local_device_name.clone());
-          startup_store_dirty = true;
-        }
-      }
-    }
+    let mut startup_store_dirty = true;
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     for acc in &mut loaded.store.accounts {
       if acc.provider_id.is_dot() && !acc.lightweight_chat {
@@ -2990,59 +2974,11 @@ impl SessionManager {
           let _ = mgr_cue.ensure_cue_listener(&app_cue).await;
         });
       }
-      {
-        let bridge_cfg = {
-          let locked = self.inner.lock().await;
-          locked.store.settings.browser_bridge.clone()
-        };
-        if bridge_cfg.enabled {
-          self
-            .browser_bridge
-            .sync_with_config(Arc::clone(self), app.clone(), bridge_cfg)
-            .await;
-        }
-      }
-      {
-        let local_mcp_cfg = {
-          let locked = self.inner.lock().await;
-          locked.store.settings.local_mcp.clone()
-        };
-        if local_mcp_cfg.enabled {
-          self
-            .local_mcp
-            .sync_with_config(app.clone(), Arc::clone(self), local_mcp_cfg)
-            .await;
-        }
-      }
-      {
-        let im_cfgs = {
-          let locked = self.inner.lock().await;
-          locked.store.settings.im_channels.clone()
-        };
-        if im_cfgs.iter().any(|c| c.enabled) {
-          self
-            .im_channels
-            .sync_channels(Arc::clone(self), app.clone(), im_cfgs);
-        }
-      }
       self.start_webview_reply_notify_watcher(app.clone());
     }
 
     #[cfg(mobile)]
     {
-      let fallback_dev_id = {
-        let mut locked = self.inner.lock().await;
-        locked.store.settings.webdav.ensure_device_id()
-      };
-      let (stable_id, _) =
-        crate::self_hosted_sync::resolve_stable_device_identity(app, &fallback_dev_id).await;
-      {
-        let mut locked = self.inner.lock().await;
-        if locked.store.settings.webdav.sync_device_id != stable_id {
-          locked.store.settings.webdav.sync_device_id = stable_id;
-          locked.persist_or_notify(MessageWrites::Unchanged);
-        }
-      }
       if let Err(err) = self.sync_singbox_runtime(app).await {
         self.inner.lock().await.notice = Some(err);
       }
@@ -3066,61 +3002,12 @@ impl SessionManager {
     }
 
     self.start_webview_auto_approve_watcher(app.clone());
-    crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;
     self.retry_pending_cleanups(app).await;
-    {
-      let webdav_cfg = {
-        let locked = self.inner.lock().await;
-        locked.store.settings.webdav.clone()
-      };
-      self
-        .self_hosted_rt
-        .sync_with_config(Arc::clone(self), app.clone(), webdav_cfg);
-      self.emit_current_snapshot(app).await;
-    }
-
-    let mgr_sh_dirty = Arc::clone(self);
-    let app_sh_dirty = app.clone();
-    tauri::async_runtime::spawn(async move {
-      let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(5));
-      interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-      interval.tick().await;
-      loop {
-        interval.tick().await;
-        let cur_ver = mgr_sh_dirty.store_mutation_version.load(Ordering::SeqCst);
-        let pushed_ver = mgr_sh_dirty
-          .last_pushed_mutation_version
-          .load(Ordering::SeqCst);
-        if cur_ver == 0 || cur_ver == pushed_ver {
-          continue;
-        }
-        let sh_ready = {
-          let locked = mgr_sh_dirty.inner.lock().await;
-          let w = &locked.store.settings.webdav;
-          locked.conflicts.is_empty()
-            && w.provider == CloudSyncProvider::SelfHosted
-            && w.auto_sync_enabled
-            && w.sync_realtime_enabled
-            && !w.url.trim().is_empty()
-            && !w.auth_token.trim().is_empty()
-            && w.sync_passphrase.trim().chars().count() >= 4
-        };
-        if !sh_ready {
-          continue;
-        }
-        let _ = mgr_sh_dirty
-          .run_cloud_auto_push(&app_sh_dirty, CloudAutoPushTrigger::Dirty)
-          .await;
-      }
-    });
 
     let mgr_periodic = Arc::clone(self);
     let app_periodic = app.clone();
     tauri::async_runtime::spawn(async move {
       tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-      mgr_periodic
-        .run_cloud_auto_pull(&app_periodic, true)
-        .await;
       let lw_keys: Vec<AccountKey> = {
         let locked = mgr_periodic.inner.lock().await;
         locked
@@ -3159,9 +3046,6 @@ impl SessionManager {
         if interval_mins > 0 {
           mgr_periodic.trigger_silent_sync(&app_periodic, false).await;
         }
-        let _ = mgr_periodic
-          .run_cloud_auto_push(&app_periodic, CloudAutoPushTrigger::Periodic)
-          .await;
       }
     });
 
@@ -4158,6 +4042,8 @@ impl SessionManager {
   }
 
   pub fn start_observability_loop(self: &Arc<Self>) {
+    // Mode lokal aman: telemetri diblokir.
+    return;
     let mgr = Arc::clone(self);
     tauri::async_runtime::spawn(async move {
       tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -4169,6 +4055,8 @@ impl SessionManager {
   }
 
   pub fn trigger_telemetry_flush(self: &Arc<Self>) {
+    // Mode lokal aman: telemetri diblokir.
+    return;
     if !crate::observability::is_telemetry_enabled() {
       return;
     }
@@ -4327,6 +4215,7 @@ impl SessionManager {
     _app: &AppHandle,
     summary: Option<String>,
   ) -> Result<crate::observability::DiagnosticSubmitResult, String> {
+    return crate::local_only::blocked();
     let (meta, official_url, official_token, _) = self.build_diagnostic_meta_and_auth().await;
     let Some(base_url) = official_url else {
       return Err("当前安装包未配置官方日志接收服务，请改用「导出本地日志」发给开发者".to_string());

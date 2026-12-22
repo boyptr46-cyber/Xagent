@@ -1098,6 +1098,14 @@ impl ImChannelRuntime {
     app: AppHandle,
     channels: Vec<ImChannelConfig>,
   ) {
+    // Mode lokal aman: kanal IM eksternal tidak pernah terhubung.
+    let _ = (mgr, app, channels);
+    self.stop_all();
+    if let Ok(mut st_map) = self.statuses.lock() {
+      st_map.clear();
+    }
+    return;
+    #[allow(unreachable_code)]
     self.stop_all();
     let gen_id = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
     if let Ok(mut st_map) = self.statuses.lock() {

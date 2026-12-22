@@ -7,11 +7,11 @@ use tauri::Emitter;
 use url::Url;
 
 const LATEST_MANIFEST_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases/latest/download/latest.json";
+  "https://github.com/boyptr46-cyber/Xagent/releases/latest/download/latest.json";
 const GITHUB_LATEST_API_URL: &str =
-  "https://api.github.com/repos/ldjx7/multi-agent-account-manager/releases/latest";
+  "https://api.github.com/repos/boyptr46-cyber/Xagent/releases/latest";
 const RELEASES_PAGE_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases";
+  "https://github.com/boyptr46-cyber/Xagent/releases";
 const RAW_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
   Some(v) => v,
   None => "",
@@ -396,6 +396,21 @@ fn manifest_to_update_result(
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
+  // Mode lokal aman: jangan menghubungi server pengembang/upstream dan
+  // jangan mengganti build lokal aman dengan rilis resmi/Pro.
+  let current_version = app.package_info().version.to_string();
+  return Ok(UpdateCheckResult {
+    current_version: current_version.clone(),
+    latest_version: current_version,
+    has_update: false,
+    release_notes: "Pembaruan otomatis diblokir dalam mode lokal aman. Perbarui hanya dari fork Noah setelah audit.".to_string(),
+    pub_date: None,
+    download_url: None,
+    sha256: None,
+    filename: None,
+    size: None,
+    release_page_url: "https://github.com/boyptr46-cyber/Xagent/releases".to_string(),
+  });
   let current_version = app.package_info().version.to_string();
   let platform_key = crate::platform::current_platform_name();
   let user_agent = format!("multi-agent-account-manager/{current_version}");
@@ -896,6 +911,8 @@ pub async fn download_and_install_update(
   app: &AppHandle,
   req: InstallUpdateRequest,
 ) -> Result<InstallUpdateOutcome, String> {
+  let _ = (app, req);
+  return crate::local_only::blocked();
   let validated_url = validate_download_url(&req.download_url)?;
   let _guard = UpdateLockGuard::try_acquire()?;
   let current_version = app.package_info().version.to_string();
@@ -1002,9 +1019,9 @@ pub async fn open_external_url(app: &AppHandle, raw_url: &str) -> Result<(), Str
 }
 
 const COMMUNITY_QR_JSON_URL: &str =
-  "https://raw.githubusercontent.com/ldjx7/multi-agent-account-manager/main/community.json";
+  "";
 const COMMUNITY_DISCUSSIONS_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/discussions";
+  "https://github.com/boyptr46-cyber/Xagent/discussions";
 const COMMUNITY_TELEGRAM_URL: &str = "https://t.me/+MvesIGdQFGxiODk9";
 const MAX_QR_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 static COMMUNITY_QR_CACHE: tokio::sync::OnceCell<
@@ -1192,6 +1209,8 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
 }
 
 pub async fn fetch_community_qr(force: bool) -> Result<CommunityQrInfo, String> {
+  let _ = force;
+  return Ok(fallback_community_qr());
   let cache_lock = COMMUNITY_QR_CACHE
     .get_or_init(|| async { tokio::sync::Mutex::new(None) })
     .await;
@@ -1214,7 +1233,7 @@ pub async fn fetch_community_qr(force: bool) -> Result<CommunityQrInfo, String> 
 }
 
 const SPECIAL_THANKS_JSON_URL: &str =
-  "https://raw.githubusercontent.com/ldjx7/multi-agent-account-manager/main/thanks.json";
+  "";
 const MAX_THANKS_AVATAR_BYTES: usize = 512 * 1024;
 static SPECIAL_THANKS_CACHE: tokio::sync::OnceCell<
   tokio::sync::Mutex<Option<(std::time::Instant, SpecialThanksInfo)>>,
@@ -1535,6 +1554,8 @@ fn special_thanks_has_entries(info: &SpecialThanksInfo) -> bool {
 }
 
 pub async fn fetch_special_thanks(force: bool) -> Result<SpecialThanksInfo, String> {
+  let _ = force;
+  return Ok(fallback_special_thanks());
   let cache_lock = SPECIAL_THANKS_CACHE
     .get_or_init(|| async { tokio::sync::Mutex::new(None) })
     .await;

@@ -352,6 +352,7 @@ impl Reader<'_> {
       notes: reader.collection("notes", "")?,
       cloud_account,
     };
+    crate::local_only::enforce_store(&mut store);
     for pool in &mut store.proxy_pools {
       pool.subscription_nodes = reader.collection("proxy_nodes", &pool.id)?;
     }
@@ -673,6 +674,7 @@ impl AccountStorage {
   }
 
   pub fn save(&mut self, store: &mut AccountsStoreFile, messages: MessageWrites<'_>) -> Result<(), String> {
+    crate::local_only::enforce_store(store);
     if let Some(database) = &mut self.database {
       return database.get_mut().map_err(|_| "数据库状态异常".to_string())?
         .save(store, messages).map_err(|error| format!("保存本地数据失败：{error}"));

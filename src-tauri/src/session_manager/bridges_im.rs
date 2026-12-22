@@ -332,6 +332,7 @@ impl SessionManager {
     require_approval_for_sensitive: bool,
     regenerate_token: bool,
   ) -> Result<(ManagerSnapshot, crate::storage::BrowserBridgeStatus), String> {
+    return crate::local_only::blocked();
     if port < 1024 {
       return Err("端口号须在 1024 ~ 65535 之间".to_string());
     }
@@ -364,6 +365,7 @@ impl SessionManager {
 
   #[cfg(desktop)]
   pub async fn open_browser_extension_dir(&self) -> Result<String, String> {
+    return crate::local_only::blocked();
     let app_data_dir = {
       let locked = self.inner.lock().await;
       locked.app_data_dir.clone()
@@ -871,6 +873,7 @@ impl SessionManager {
     app: &AppHandle,
     mut channel: crate::storage::ImChannelConfig,
   ) -> Result<(ManagerSnapshot, Vec<crate::storage::ImChannelRuntimeStatus>), String> {
+    return crate::local_only::blocked();
     channel.name = channel.name.trim().to_string();
     if channel.name.is_empty() {
       channel.name = match channel.kind {
@@ -965,6 +968,7 @@ impl SessionManager {
     app: &AppHandle,
     channel_id: String,
   ) -> Result<(ManagerSnapshot, Vec<crate::storage::ImChannelRuntimeStatus>), String> {
+    return crate::local_only::blocked();
     let trimmed = channel_id.trim().to_string();
     let (all_channels, snap) = {
       let mut locked = self.inner.lock().await;

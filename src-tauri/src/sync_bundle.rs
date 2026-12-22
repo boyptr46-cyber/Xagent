@@ -991,12 +991,9 @@ pub async fn fetch_lan_sync_bundle(
 }
 
 pub fn official_relay_url() -> Option<String> {
-  let trimmed = OFFICIAL_RELAY_URL.trim();
-  if trimmed.is_empty() {
-    None
-  } else {
-    Some(trimmed.trim_end_matches('/').to_string())
-  }
+  // Mode lokal aman: relay resmi/pengembang tidak pernah dipakai.
+  let _ = OFFICIAL_RELAY_URL;
+  None
 }
 
 pub fn normalize_relay_base_url(raw: &str) -> Result<String, String> {

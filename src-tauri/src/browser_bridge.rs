@@ -1295,8 +1295,12 @@ impl BrowserBridgeRuntime {
     self: &Arc<Self>,
     mgr: Arc<SessionManager>,
     app: AppHandle,
-    next_cfg: BrowserBridgeConfig,
+    mut next_cfg: BrowserBridgeConfig,
   ) {
+    // Mode lokal aman: browser bridge/extension tidak pernah dijalankan.
+    next_cfg.enabled = false;
+    next_cfg.token.clear();
+    let _ = (mgr, app);
     let _guard = self.lifecycle_lock.lock().await;
     self.stop();
     if let Some(prev_handle) = self.server_handle.lock().await.take() {
@@ -1309,9 +1313,7 @@ impl BrowserBridgeRuntime {
       *err_g = None;
     }
 
-    if next_cfg.enabled || self.app_data_dir.join("browser-extension").exists() {
-      let _ = export_bundled_extension(&self.app_data_dir);
-    }
+    // Jangan mengekspor/memperbarui extension berpermission tinggi.
 
     if !next_cfg.enabled || next_cfg.token.trim().is_empty() {
       return;

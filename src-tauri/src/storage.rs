@@ -88,15 +88,15 @@ pub struct WebDavConfig {
   pub sync_device_id: String,
   #[serde(default)]
   pub sync_events_cursor: u64,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub sync_realtime_enabled: bool,
   #[serde(default)]
   pub auto_sync_enabled: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub auto_pull_on_startup: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub auto_push_on_auth: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub auto_pull_on_resume: bool,
   #[serde(default = "default_auto_push_interval_mins")]
   pub auto_push_interval_mins: u16,
@@ -150,11 +150,11 @@ impl Default for WebDavConfig {
       slot_id: "default".to_string(),
       sync_device_id: String::new(),
       sync_events_cursor: 0,
-      sync_realtime_enabled: true,
+      sync_realtime_enabled: false,
       auto_sync_enabled: false,
-      auto_pull_on_startup: true,
-      auto_push_on_auth: true,
-      auto_pull_on_resume: true,
+      auto_pull_on_startup: false,
+      auto_push_on_auth: false,
+      auto_pull_on_resume: false,
       auto_push_interval_mins: default_auto_push_interval_mins(),
       auto_include_proxy: false,
       auto_include_full_config: false,
@@ -262,11 +262,11 @@ fn default_reply_sound_volume() -> u8 {
 }
 
 fn default_translation_engine() -> String {
-  "free".to_string()
+  "brain".to_string()
 }
 
 fn default_translation_target_lang() -> String {
-  "zh-CN".to_string()
+  "id".to_string()
 }
 
 fn default_translation_secondary_lang() -> String {
@@ -744,7 +744,7 @@ pub struct AppSettings {
   pub minimize_to_tray: bool,
   #[serde(default)]
   pub prevent_sleep: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub telemetry_enabled: bool,
   #[serde(default = "default_global_shortcut")]
   pub global_shortcut: String,
@@ -813,7 +813,7 @@ impl Default for AppSettings {
     Self {
       minimize_to_tray: true,
       prevent_sleep: false,
-      telemetry_enabled: true,
+      telemetry_enabled: false,
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
       download_directory: None,

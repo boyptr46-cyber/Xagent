@@ -28,12 +28,9 @@ const RAW_OFFICIAL_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
 };
 
 pub fn official_server_url() -> Option<String> {
-  let clean = RAW_OFFICIAL_SERVER_URL.trim().trim_end_matches('/');
-  if clean.starts_with("https://") || clean.starts_with("http://") {
-    Some(clean.to_string())
-  } else {
-    None
-  }
+  // Mode lokal aman: server pengembang tidak pernah dipakai.
+  let _ = RAW_OFFICIAL_SERVER_URL;
+  None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -537,6 +534,7 @@ pub async fn auth_register_or_login(
   device_id: Option<&str>,
   is_register: bool,
 ) -> Result<(String, SelfHostedAuthResult), String> {
+  return crate::local_only::blocked();
   let clean_base = normalize_self_hosted_url(base_url)?;
   let clean_user = username.trim();
   if clean_user.len() < 3 || clean_user.len() > 64 {
@@ -598,6 +596,7 @@ pub async fn list_devices_with_profile(
   base_url: &str,
   token: &str,
 ) -> Result<SelfHostedDevicesResponse, String> {
+  return crate::local_only::blocked();
   let clean_base = normalize_self_hosted_url(base_url)?;
   let headers = bearer_headers(token, false)?;
   let url = format!("{clean_base}/v1/auth/devices");
@@ -629,6 +628,7 @@ pub async fn revoke_device(
   token: &str,
   device_id: &str,
 ) -> Result<(), String> {
+  return crate::local_only::blocked();
   let clean_base = normalize_self_hosted_url(base_url)?;
   let clean_id = device_id.trim();
   if clean_id.is_empty()
@@ -648,6 +648,7 @@ pub async fn revoke_device(
 }
 
 pub async fn logout(app: &AppHandle, base_url: &str, token: &str) -> Result<(), String> {
+  return crate::local_only::blocked();
   let clean_base = normalize_self_hosted_url(base_url)?;
   let headers = bearer_headers(token, false)?;
   let url = format!("{clean_base}/v1/auth/logout");
@@ -800,6 +801,7 @@ pub async fn push_single_event(
   entity_id: &str,
   payload: &SyncEventPayload,
 ) -> Result<u64, String> {
+  return crate::local_only::blocked();
   let clean_base = normalize_self_hosted_url(base_url)?;
   let headers = bearer_headers(token, true)?;
   let ciphertext =
@@ -850,6 +852,7 @@ pub async fn pull_events(
   since_seq: u64,
   limit: usize,
 ) -> Result<PullEventsResult, String> {
+  return crate::local_only::blocked();
   let clean_base = normalize_self_hosted_url(base_url)?;
   let headers = bearer_headers(token, false)?;
   let url = format!(
@@ -1015,6 +1018,13 @@ impl SelfHostedRealtimeRuntime {
     app: AppHandle,
     cfg: WebDavConfig,
   ) {
+    // Mode lokal aman: realtime sync tidak pernah terhubung.
+    let _ = (mgr, app, cfg);
+    let next_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = self.stop_tx.send(next_gen);
+    self.set_status(SelfHostedSyncStatus::default());
+    return;
+    #[allow(unreachable_code)]
     let next_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = self.stop_tx.send(next_gen);
 

@@ -1433,6 +1433,10 @@ async fn fetch_via_reqwest(
 
 #[cfg(desktop)]
 async fn fetch_via_system_curl(url: &str, user_agent: &str) -> Result<Vec<SubscriptionNode>, String> {
+  // Mode lokal aman: fallback curl -k (sertifikat tidak diverifikasi) diblokir.
+  let _ = (url, user_agent);
+  return Err("Fallback curl tanpa verifikasi sertifikat diblokir dalam mode lokal aman.".to_string());
+  #[allow(unreachable_code)]
   let target = url.to_string();
   let ua = user_agent.to_string();
   let out = tokio::task::spawn_blocking(move || {
@@ -1481,8 +1485,15 @@ async fn race_subscription_fetch(
   accept_invalid_certs: bool,
   user_agent: &str,
 ) -> Result<Vec<SubscriptionNode>, String> {
-  let f_proxy = fetch_via_reqwest(url, accept_invalid_certs, false, user_agent);
-  let f_direct = fetch_via_reqwest(url, accept_invalid_certs, true, user_agent);
+  // Mode lokal aman: hanya koneksi langsung dengan verifikasi sertifikat.
+  // URL langganan dapat berisi token, jadi jangan balapan lewat proxy sistem
+  // dan jangan pernah menerima sertifikat tidak valid.
+  let _ = accept_invalid_certs;
+  return fetch_via_reqwest(url, false, true, user_agent).await;
+  #[allow(unreachable_code)]
+  let f_proxy = fetch_via_reqwest(url, false, false, user_agent);
+  #[allow(unreachable_code)]
+  let f_direct = fetch_via_reqwest(url, false, true, user_agent);
   tokio::pin!(f_proxy);
   tokio::pin!(f_direct);
   tokio::select! {
@@ -1508,7 +1519,10 @@ pub async fn fetch_subscription_nodes(source: &str) -> Result<Vec<SubscriptionNo
   if trimmed.is_empty() {
     return Err("请输入订阅链接或节点分享内容".to_string());
   }
-  if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+  if trimmed.starts_with("http://") {
+    return Err("URL langganan proxy harus HTTPS dalam mode lokal aman.".to_string());
+  }
+  if trimmed.starts_with("https://") {
     return tokio::time::timeout(Duration::from_secs(45), async {
       let mut first_err: Option<String> = None;
       for ua in SUBSCRIPTION_USER_AGENTS {

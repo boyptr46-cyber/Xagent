@@ -18,10 +18,8 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 
-function trackFeature(feature: string): void {
-  const clean = feature.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "_").slice(0, 64);
-  if (!clean) return;
-  void invoke("record_telemetry_feature", { feature: clean }).catch(() => {});
+function trackFeature(_feature: string): void {
+  // Mode lokal aman: telemetri diblokir.
 }
 
 function logClientDiagnostic(level: "INFO" | "WARN" | "ERROR", category: string, message: string): void {
@@ -2574,6 +2572,11 @@ function shouldShowOfficialSyncPanel(state: ManagerSnapshot): boolean {
 }
 
 async function syncProLicenseStatus(syncFromAccount = false): Promise<ProLicenseStatusSnapshot | null> {
+  // Mode lokal aman: plugin/akun Pro pengembang tidak pernah dihubungi.
+  void syncFromAccount;
+  proPluginAvailable = false;
+  proLicenseStatus = null;
+  return null;
   try {
     const cmd = syncFromAccount
       ? "plugin:pro|sync_pro_license_from_account"
@@ -5245,8 +5248,18 @@ let welfareRefreshSeq = 0;
 let welfareRefreshInFlight: Promise<void> | null = null;
 
 async function refreshWelfareData(force = false, silent = true): Promise<void> {
+  // Mode lokal aman: sponsor/lotere server pengembang diblokir.
+  void force;
+  void silent;
+  welfareState.loaded = true;
+  welfareState.loading = false;
+  welfareState.sponsors = null;
+  welfareState.lottery = null;
+  welfareState.myWins = [];
+  welfareState.unclaimedCount = 0;
+  return;
   if (welfareRefreshInFlight && !force) {
-    return welfareRefreshInFlight;
+    return welfareRefreshInFlight ?? undefined;
   }
   const seq = ++welfareRefreshSeq;
   welfareState.loading = true;
@@ -8947,6 +8960,12 @@ function formatProgressSummary(evt: UpdateProgressEvent): string {
 }
 
 async function runCheckForUpdates(silent: boolean): Promise<void> {
+  // Mode lokal aman: updater upstream/pengembang diblokir.
+  void silent;
+  updateState.checking = false;
+  updateState.result = null;
+  updateState.error = null;
+  return;
   if (updateState.checking || updateState.installing) return;
   updateState.checking = true;
   if (!silent) {
@@ -8992,7 +9011,9 @@ async function maybeAutoCheckForUpdates(): Promise<void> {
 }
 
 async function runDownloadAndInstall(): Promise<void> {
-  const res = updateState.result;
+  // Mode lokal aman: instalasi update dari aplikasi diblokir.
+  return;
+  const res = updateState.result as NonNullable<typeof updateState.result>;
   if (!res?.downloadUrl || updateState.checking || updateState.installing) return;
   updateState.installing = true;
   updateState.error = null;
@@ -9548,7 +9569,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
-            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/ldjx7/multi-agent-account-manager/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
+            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/boyptr46-cyber/Xagent/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
             <button id="community-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新二维码")}</button>
           </div>
         </div>
@@ -10742,6 +10763,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <label class="setting-row" for="modal-language-select">
         <span class="setting-label">${tHtml("界面语言")}</span>
         <select id="modal-language-select" class="modal-input setting-select">
+          <option value="id" lang="id" ${getLanguage() === "id" ? "selected" : ""}>Bahasa Indonesia</option>
           <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
         </select>
@@ -10768,7 +10790,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <label class="setting-row" for="modal-translation-engine">
           <span class="setting-label">${tHtml("翻译引擎")}</span>
           <select id="modal-translation-engine" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="free" ${modal.translationEngine === "free" ? "selected" : ""}>${tHtml("免费翻译（免配置）")}</option>
             <option value="muse_side_chat" ${modal.translationEngine === "muse_side_chat" ? "selected" : ""}>${tHtml("AI 助手协议翻译（支持全部 Agent 账号）")}</option>
             <option value="brain" ${modal.translationEngine === "brain" ? "selected" : ""}>${tHtml("本机内置大脑 / API")}</option>
           </select>
@@ -10776,6 +10797,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <label class="setting-row" for="modal-translation-lang">
           <span class="setting-label">${tHtml("接收消息默认译为")}</span>
           <select id="modal-translation-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
+            <option value="id" ${modal.translationTargetLang === "id" ? "selected" : ""}>Bahasa Indonesia (id)</option>
             <option value="zh-CN" ${modal.translationTargetLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
             <option value="en" ${modal.translationTargetLang === "en" ? "selected" : ""}>English (en)</option>
             <option value="ja" ${modal.translationTargetLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
@@ -10786,6 +10808,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <label class="setting-row" for="modal-translation-secondary-lang">
           <span class="setting-label">${tHtml("已是默认语言时互译为（含输入框）")}</span>
           <select id="modal-translation-secondary-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
+            <option value="id" ${modal.translationSecondaryLang === "id" ? "selected" : ""}>Bahasa Indonesia (id)</option>
             <option value="en" ${modal.translationSecondaryLang === "en" ? "selected" : ""}>English (en)</option>
             <option value="zh-CN" ${modal.translationSecondaryLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
             <option value="ja" ${modal.translationSecondaryLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
@@ -22521,7 +22544,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           {
             label: t("全体成员"),
             sub: t("向全部有效成员转发"),
-            insert: getLanguage() === "en" ? "all" : "全体成员",
+            insert: getLanguage() === "zh-CN" ? "全体成员" : "all",
           },
           ...groupByMemberCategory(
             state,
@@ -22890,8 +22913,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       imWechatQr: null,
       imWechatQrStatus: null,
       imWechatQrPolling: false,
-      translationEngine: state.settings.translationEngine || "free",
-      translationTargetLang: state.settings.translationTargetLang || "zh-CN",
+      translationEngine: state.settings.translationEngine === "free" ? "brain" : state.settings.translationEngine || "brain",
+      translationTargetLang: state.settings.translationTargetLang || "id",
       translationSecondaryLang: state.settings.translationSecondaryLang || "en",
       translationMuseUuids: [...(state.settings.translationMuseUuids ?? [])],
       broadcastChannel: (() => {

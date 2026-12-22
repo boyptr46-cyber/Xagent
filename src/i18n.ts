@@ -1,22 +1,25 @@
 import { english } from "./locales/en";
+import { indonesian } from "./locales/id";
+import { BACKEND_EXACT_ID, createBackendPatternRulesId } from "./locales/backend-id";
 
-export type AppLanguage = "zh-CN" | "en";
+export type AppLanguage = "id" | "zh-CN" | "en";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
-const translations: Readonly<Record<string, string>> = english;
+const translationsEn: Readonly<Record<string, string>> = english;
+const translationsId: Readonly<Record<string, string>> = indonesian;
 
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (saved === "id" || saved === "zh-CN" || saved === "en") return saved;
   } catch {
   }
-  return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
+  return "id";
 }
 
 let language = loadLanguage();
 document.documentElement.lang = language;
-document.title = language === "en" ? "Diehao · AI Account Manager" : "叠号";
+document.title = language === "zh-CN" ? "叠号" : "Diehao · Pengelola Akun AI";
 
 export function getLanguage(): AppLanguage {
   return language;
@@ -25,7 +28,7 @@ export function getLanguage(): AppLanguage {
 export function setLanguage(next: AppLanguage): void {
   language = next;
   document.documentElement.lang = next;
-  document.title = next === "en" ? "Diehao · AI Account Manager" : "叠号";
+  document.title = next === "zh-CN" ? "叠号" : "Diehao · Pengelola Akun AI";
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
   } catch {
@@ -51,12 +54,14 @@ function interpolate(message: string, values: MessageValue[]): string {
 }
 
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
+  const dict = language === "id" ? translationsId : language === "en" ? translationsEn : null;
+  const message = dict && Object.hasOwn(dict, source) ? dict[source] : source;
   return interpolate(message, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
+  const dict = language === "id" ? translationsId : language === "en" ? translationsEn : null;
+  const message = dict && Object.hasOwn(dict, source) ? escapeHtml(dict[source]) : source;
   return interpolate(message, values);
 }
 
@@ -516,17 +521,20 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
 ];
 
 export function tBackend(source: string): string {
-  if (language !== "en" || !source || !CJK_RE.test(source)) {
+  if (language === "zh-CN" || !source || !CJK_RE.test(source)) {
     return source;
   }
   const trimmed = source.trim();
-  if (Object.hasOwn(translations, trimmed)) {
-    return translations[trimmed];
+  const dict = language === "id" ? translationsId : translationsEn;
+  if (Object.hasOwn(dict, trimmed)) {
+    return dict[trimmed];
   }
-  if (Object.hasOwn(BACKEND_EXACT_EN, trimmed)) {
-    return BACKEND_EXACT_EN[trimmed];
+  const exact = language === "id" ? BACKEND_EXACT_ID : BACKEND_EXACT_EN;
+  if (Object.hasOwn(exact, trimmed)) {
+    return exact[trimmed];
   }
-  for (const [re, formatter] of BACKEND_PATTERN_RULES) {
+  const rules = language === "id" ? createBackendPatternRulesId(tBackend) : BACKEND_PATTERN_RULES;
+  for (const [re, formatter] of rules) {
     const match = trimmed.match(re);
     if (match) {
       return formatter(...match);

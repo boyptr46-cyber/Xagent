@@ -909,6 +909,7 @@ impl SessionManager {
     port: u16,
     regenerate_token: bool,
   ) -> Result<(ManagerSnapshot, crate::storage::LocalMcpStatus), String> {
+    return crate::local_only::blocked();
     if port < 1024 {
       return Err("端口号须在 1024 ~ 65535 之间".to_string());
     }
@@ -946,6 +947,7 @@ impl SessionManager {
     app: &AppHandle,
     mut cfg: crate::storage::McpServerConfig,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     cfg.id = cfg.id.trim().to_string();
     if cfg.id.is_empty() {
       cfg.id = Uuid::new_v4().hyphenated().to_string();
@@ -1000,6 +1002,7 @@ impl SessionManager {
     app: &AppHandle,
     id: &str,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let snap = {
       let mut locked = self.inner.lock().await;
       locked.store.settings.mcp_servers.retain(|s| s.id != id);
@@ -1016,6 +1019,7 @@ impl SessionManager {
     app: &AppHandle,
     mut next: crate::storage::ComputerUseSettings,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     next.max_steps = next.max_steps.clamp(0, 100);
     next.app_blocklist = next
       .app_blocklist

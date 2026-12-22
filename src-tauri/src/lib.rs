@@ -7,6 +7,7 @@ mod group_orchestrator;
 mod group_transport;
 #[cfg(desktop)]
 mod im_channel;
+mod local_only;
 #[cfg(desktop)]
 mod mcp_bridge;
 mod note_agent;
@@ -1354,19 +1355,20 @@ async fn set_app_language(
   if webview.label() != "manager" {
     return Err("Only the account manager can change the app language".to_string());
   }
+  // Bahasa Indonesia adalah bawaan; notifikasi backend memakai teks non-China.
   let english = match language.as_str() {
-    "en" => true,
+    "id" | "en" => true,
     "zh-CN" => false,
-    _ => return Err("Unsupported app language".to_string()),
+    _ => return Err("Bahasa aplikasi tidak didukung".to_string()),
   };
   app.state::<Arc<SessionManager>>().set_ui_language(english);
 
   #[cfg(desktop)]
   {
-    let (toggle, quit, tooltip) = if english {
-      ("Show / Hide Window", "Quit 叠号", "叠号 · AI Account Manager")
-    } else {
-      ("显示 / 隐藏窗口", "退出叠号", "叠号 · AI 助手账号切换器")
+    let (toggle, quit, tooltip) = match language.as_str() {
+      "id" => ("Tampilkan / Sembunyikan Jendela", "Keluar dari Diehao", "Diehao · Pengelola Akun AI"),
+      "en" => ("Show / Hide Window", "Quit Diehao", "Diehao · AI Account Manager"),
+      _ => ("显示 / 隐藏窗口", "退出叠号", "叠号 · AI 助手账号切换器"),
     };
     let items = app.state::<TrayItems>();
     items.toggle.set_text(toggle).map_err(|err| err.to_string())?;
@@ -2105,6 +2107,9 @@ async fn test_mcp_server(
   }
   #[cfg(desktop)]
   {
+    let _ = &config;
+    return local_only::blocked();
+    #[allow(unreachable_code)]
     match mcp_bridge::list_server_tools(&config).await {
       Ok(tools) => Ok(McpToolTestResult {
         ok: true,
@@ -2259,6 +2264,9 @@ async fn start_wechat_ilink_qr_login(
   }
   #[cfg(desktop)]
   {
+    let _ = &base_url;
+    return local_only::blocked();
+    #[allow(unreachable_code)]
     crate::im_channel::start_wechat_qr_login(
       base_url
         .as_deref()
@@ -2284,6 +2292,9 @@ async fn poll_wechat_ilink_qr_login(
   }
   #[cfg(desktop)]
   {
+    let _ = (&base_url, &qrcode);
+    return local_only::blocked();
+    #[allow(unreachable_code)]
     crate::im_channel::poll_wechat_qr_login(
       base_url
         .as_deref()
@@ -3332,6 +3343,9 @@ async fn upsert_external_agent(
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以管理 API / CLI 成员".to_string());
+  }
+  if kind == ExternalAgentKind::LocalCli || enable_computer_use.unwrap_or(false) {
+    return local_only::blocked();
   }
   let res = mgr
     .upsert_external_agent(

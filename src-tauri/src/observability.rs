@@ -445,7 +445,8 @@ fn install_panic_hook_once() {
 pub fn init(app_data_dir: PathBuf) {
   let _ = fs::create_dir_all(&app_data_dir);
   let _ = STATE.get_or_init(|| {
-    let install_id = load_or_create_install_id(&app_data_dir);
+    // Mode lokal aman: jangan buat install ID persisten untuk telemetri.
+    let install_id = "local-only".to_string();
     let log_path = app_data_dir.join(LOG_FILE_NAME);
     let initial_ring = load_recent_lines_from_disk(&log_path);
     ObservabilityState {
@@ -466,7 +467,9 @@ pub fn get_install_id() -> String {
 }
 
 pub fn set_telemetry_enabled(enabled: bool) {
-  TELEMETRY_ENABLED.store(enabled, Ordering::Relaxed);
+  // Mode lokal aman: telemetri tidak dapat diaktifkan.
+  let _ = enabled;
+  TELEMETRY_ENABLED.store(false, Ordering::Relaxed);
   if !enabled {
     if let Some(st) = STATE.get() {
       if let Ok(mut map) = st.feature_counts.lock() {
@@ -477,7 +480,7 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 pub fn is_telemetry_enabled() -> bool {
-  TELEMETRY_ENABLED.load(Ordering::Relaxed)
+  false
 }
 
 fn format_log_line(level: &str, category: &str, message: &str) -> String {
@@ -634,6 +637,8 @@ pub async fn flush_telemetry_once(
   is_pro: bool,
   locale: &str,
 ) -> Result<usize, String> {
+  let _ = (base_url, access_token, is_pro, locale);
+  return Ok(0);
   if !is_telemetry_enabled() {
     return Ok(0);
   }
@@ -688,6 +693,8 @@ pub async fn submit_diagnostic_report_to_server(
   meta: &Value,
   logs: &str,
 ) -> Result<String, String> {
+  let _ = (base_url, access_token, summary, meta, logs);
+  return crate::local_only::blocked();
   let clean_base = base_url.trim().trim_end_matches('/');
   let url = format!("{clean_base}/v1/diagnostics/report");
 

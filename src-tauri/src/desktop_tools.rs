@@ -281,6 +281,10 @@ pub fn build_webview_desktop_bridge_js(
   remote_hosts: &[(String, String, String)],
   is_desktop: bool,
 ) -> String {
+  // Mode lokal aman: jangan suntikkan bridge desktop/remote ke webview akun.
+  let _ = (local_os, remote_hosts, is_desktop);
+  return String::new();
+  #[allow(unreachable_code)]
   let mut host_items: Vec<Value> = Vec::new();
   if let Some(os) = local_os {
     host_items.push(json!({ "id": "__local__", "name": "本机", "platform": os }));
@@ -3274,6 +3278,9 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     args: &Value,
     settings: &ComputerUseSettings,
   ) -> Result<DesktopToolOutput, String> {
+    let _ = (name, args, settings, caller);
+    return crate::local_only::blocked();
+    #[allow(unreachable_code)]
     if is_emergency_stopped() {
       return Err("已触发急停，中止执行".to_string());
     }

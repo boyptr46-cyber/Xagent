@@ -1772,6 +1772,7 @@ impl SessionManager {
     account_keys: Option<Vec<String>>,
     include_full_config: bool,
   ) -> Result<crate::sync_bundle::ExportSyncBundleResponse, String> {
+    return crate::local_only::blocked();
     let (payload, cookie_account_count) = self
       .build_sync_bundle_payload(
         app,
@@ -1836,6 +1837,7 @@ impl SessionManager {
     include_proxy: bool,
     include_full_config: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
+    return crate::local_only::blocked();
     let payload = Self::decrypt_sync_bundle_async(bundle_json, passphrase).await?;
     self
       .apply_sync_bundle(app, payload, include_proxy, include_full_config)
@@ -1850,6 +1852,7 @@ impl SessionManager {
     account_keys: Option<Vec<String>>,
     include_full_config: bool,
   ) -> Result<crate::sync_bundle::LanSyncShareInfo, String> {
+    return crate::local_only::blocked();
     #[cfg(target_os = "android")]
     if !crate::platform::mobile::ensure_local_network_permission(app).await? {
       return Err("未授予本地网络权限，请在系统设置中允许叠号访问本地网络后重试".to_string());
@@ -1905,6 +1908,7 @@ impl SessionManager {
     account_keys: Option<Vec<String>>,
     include_full_config: bool,
   ) -> Result<crate::sync_bundle::LanSyncShareInfo, String> {
+    return crate::local_only::blocked();
     let _ = self.stop_lan_sync_share(app).await;
 
     let base_url =
@@ -1973,6 +1977,7 @@ impl SessionManager {
     include_proxy: bool,
     include_full_config: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
+    return crate::local_only::blocked();
     if crate::sync_bundle::is_relay_sync_uri(&address) {
       let target = crate::sync_bundle::parse_relay_target(&address, &passphrase)?;
       let resp = crate::sync_bundle::fetch_relay_drop(app, &target).await?;
@@ -1994,6 +1999,7 @@ impl SessionManager {
   }
 
   pub async fn scan_sync_qr_code(&self, app: &AppHandle) -> Result<ScanQrResult, String> {
+    return crate::local_only::blocked();
     #[cfg(mobile)]
     {
       let res = platform::mobile::scan_qr_code(app).await?;
@@ -2069,6 +2075,7 @@ impl SessionManager {
     app: &AppHandle,
     cfg: crate::sync_bundle::CloudSyncRequestConfig,
   ) -> Result<crate::sync_bundle::CloudSyncTestResult, String> {
+    return crate::local_only::blocked();
     let res = crate::sync_bundle::test_cloud_sync_connection(app, &cfg).await?;
     let _ = self
       .persist_cloud_sync_config(
@@ -2092,6 +2099,7 @@ impl SessionManager {
     account_keys: Option<Vec<String>>,
     include_full_config: bool,
   ) -> Result<crate::sync_bundle::CloudSyncPushResult, String> {
+    return crate::local_only::blocked();
     crate::sync_bundle::validate_cloud_sync_request_config(&cfg, false)?;
     let _ = crate::sync_bundle::validate_sync_passphrase(&passphrase)?;
     let _guard = self.webdav_sync_lock.lock().await;
@@ -2149,6 +2157,7 @@ impl SessionManager {
     include_proxy: bool,
     include_full_config: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
+    return crate::local_only::blocked();
     crate::sync_bundle::validate_cloud_sync_request_config(&cfg, true)?;
     let _ = crate::sync_bundle::validate_sync_passphrase(&passphrase)?;
     let _guard = self.webdav_sync_lock.lock().await;
@@ -2185,6 +2194,7 @@ impl SessionManager {
     auto_include_proxy: bool,
     auto_include_full_config: Option<bool>,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let official_acct = {
       let locked = self.inner.lock().await;
       let acct = &locked.store.cloud_account;
@@ -2285,6 +2295,7 @@ impl SessionManager {
     auto_push_interval_mins: u16,
     auto_include_proxy: bool,
   ) -> Result<crate::sync_bundle::CloudSyncConfigQrResult, String> {
+    return crate::local_only::blocked();
     let payload = crate::sync_bundle::CloudSyncSharePayload {
       v: 1,
       provider: cfg.provider,
@@ -2314,6 +2325,7 @@ impl SessionManager {
     raw_uri: String,
     pull_now: bool,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let payload = crate::sync_bundle::decode_cloud_sync_config_uri(&raw_uri)?;
     let req_cfg = crate::sync_bundle::CloudSyncRequestConfig {
       provider: payload.provider,
@@ -2375,6 +2387,7 @@ impl SessionManager {
     password: String,
     filename: Option<String>,
   ) -> Result<crate::sync_bundle::WebDavTestResult, String> {
+    return crate::local_only::blocked();
     let res = crate::sync_bundle::test_webdav_connection(
       app,
       &url,
@@ -2414,6 +2427,7 @@ impl SessionManager {
     account_keys: Option<Vec<String>>,
     include_full_config: bool,
   ) -> Result<crate::sync_bundle::WebDavPushResult, String> {
+    return crate::local_only::blocked();
     let cfg = crate::sync_bundle::CloudSyncRequestConfig {
       provider: CloudSyncProvider::Webdav,
       url,
@@ -2449,6 +2463,7 @@ impl SessionManager {
     include_proxy: bool,
     include_full_config: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
+    return crate::local_only::blocked();
     let cfg = crate::sync_bundle::CloudSyncRequestConfig {
       provider: CloudSyncProvider::Webdav,
       url,
@@ -2481,6 +2496,7 @@ impl SessionManager {
     auto_include_proxy: bool,
     auto_include_full_config: Option<bool>,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let (push_on_auth, pull_on_resume) = {
       let locked = self.inner.lock().await;
       (
@@ -2582,6 +2598,10 @@ impl SessionManager {
   }
 
   pub(crate) fn schedule_auth_cloud_push(self: &Arc<Self>, app: &AppHandle) {
+    // Mode lokal aman: sinkronisasi otomatis diblokir.
+    let _ = app;
+    return;
+    #[allow(unreachable_code)]
     let seq = self.auth_sync_push_seq.fetch_add(1, Ordering::SeqCst) + 1;
     let mgr = Arc::clone(self);
     let app_handle = app.clone();
@@ -2609,6 +2629,10 @@ impl SessionManager {
     app: &AppHandle,
     cooldown_ms: u64,
   ) {
+    // Mode lokal aman: sinkronisasi otomatis diblokir.
+    let _ = (app, cooldown_ms);
+    return;
+    #[allow(unreachable_code)]
     let now = now_ms();
     let prev_ev = self.last_events_resume_pull_ms.load(Ordering::SeqCst);
     let should_pull_events = now.saturating_sub(prev_ev) >= 3_000
@@ -2669,6 +2693,10 @@ impl SessionManager {
   }
 
   pub(crate) async fn run_cloud_auto_pull(self: &Arc<Self>, app: &AppHandle, is_startup: bool) -> bool {
+    // Mode lokal aman: sinkronisasi otomatis diblokir.
+    let _ = (app, is_startup);
+    return false;
+    #[allow(unreachable_code)]
     let cfg = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
@@ -2793,6 +2821,10 @@ impl SessionManager {
     app: &AppHandle,
     trigger: CloudAutoPushTrigger,
   ) -> CloudAutoPushOutcome {
+    // Mode lokal aman: sinkronisasi otomatis diblokir.
+    let _ = (app, trigger);
+    return CloudAutoPushOutcome::Skipped;
+    #[allow(unreachable_code)]
     let cur_ver = self.store_mutation_version.load(Ordering::SeqCst);
     let pushed_ver = self.last_pushed_mutation_version.load(Ordering::SeqCst);
     if trigger != CloudAutoPushTrigger::Immediate && (cur_ver == 0 || cur_ver == pushed_ver) {
@@ -4339,6 +4371,7 @@ impl SessionManager {
     is_register: bool,
     sync_realtime_enabled: bool,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let _ = crate::sync_bundle::validate_sync_passphrase(&sync_passphrase)?;
     let initial_dev_id = {
       let mut locked = self.inner.lock().await;
@@ -4450,6 +4483,7 @@ impl SessionManager {
     &self,
     app: &AppHandle,
   ) -> Result<Vec<crate::self_hosted_sync::SelfHostedDeviceInfo>, String> {
+    return crate::local_only::blocked();
     let (url, token) = {
       let locked = self.inner.lock().await;
       let w = &locked.store.settings.webdav;
@@ -4466,6 +4500,7 @@ impl SessionManager {
     app: &AppHandle,
     device_id: &str,
   ) -> Result<Vec<crate::self_hosted_sync::SelfHostedDeviceInfo>, String> {
+    return crate::local_only::blocked();
     let (url, token, local_device_id) = {
       let locked = self.inner.lock().await;
       let w = &locked.store.settings.webdav;
@@ -4490,6 +4525,7 @@ impl SessionManager {
     &self,
     app: &AppHandle,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let (url, token) = {
       let locked = self.inner.lock().await;
       let w = &locked.store.settings.webdav;
@@ -4522,6 +4558,7 @@ impl SessionManager {
     self: &Arc<Self>,
     app: &AppHandle,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     self.run_cloud_auto_pull(app, false).await;
     let applied = self.self_hosted_sync_pull_events_internal(app).await?;
     let snap = {
@@ -4593,6 +4630,7 @@ impl SessionManager {
     invite_code: Option<String>,
     is_register: bool,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let (resolved_url, initial_dev_id) = {
       let mut locked = self.inner.lock().await;
       let prev = locked.store.settings.webdav.sync_device_id.clone();
@@ -4748,6 +4786,7 @@ impl SessionManager {
     &self,
     app: &AppHandle,
   ) -> Result<crate::self_hosted_sync::SelfHostedDevicesResponse, String> {
+    return crate::local_only::blocked();
     let (url, token, dev_id) = self.resolve_logged_account_credentials().await?;
     let resp = match crate::self_hosted_sync::list_devices_with_profile(app, &url, &token).await {
       Ok(r) => r,
@@ -4791,6 +4830,7 @@ impl SessionManager {
     &self,
     app: &AppHandle,
   ) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let is_logged = {
       let locked = self.inner.lock().await;
       locked.store.cloud_account.is_logged_in()
@@ -4810,6 +4850,7 @@ impl SessionManager {
     app: &AppHandle,
     device_id: &str,
   ) -> Result<Vec<crate::self_hosted_sync::SelfHostedDeviceInfo>, String> {
+    return crate::local_only::blocked();
     let (url, token, local_device_id) = self.resolve_logged_account_credentials().await?;
     crate::self_hosted_sync::revoke_device(app, &url, &token, device_id).await?;
     if !local_device_id.is_empty() && device_id.trim() == local_device_id {
@@ -4820,6 +4861,7 @@ impl SessionManager {
   }
 
   pub async fn account_logout(&self, app: &AppHandle) -> Result<ManagerSnapshot, String> {
+    return crate::local_only::blocked();
     let (url, token) = {
       let locked = self.inner.lock().await;
       let acct = &locked.store.cloud_account;
@@ -4872,16 +4914,21 @@ impl SessionManager {
   }
 
   pub async fn get_sponsors(&self, force: bool) -> crate::welfare::SponsorsPayload {
+    let _ = force;
+    return crate::welfare::SponsorsPayload::disabled();
     let (fallback_url, token) = self.resolve_optional_welfare_server_and_token().await;
     crate::welfare::fetch_sponsors(fallback_url.as_deref(), token.as_deref(), force).await
   }
 
   pub async fn get_current_lottery(&self, force: bool) -> crate::welfare::LotteryCurrentPayload {
+    let _ = force;
+    return crate::welfare::LotteryCurrentPayload::empty();
     let (fallback_url, token) = self.resolve_optional_welfare_server_and_token().await;
     crate::welfare::fetch_current_lottery(fallback_url.as_deref(), token.as_deref(), force).await
   }
 
   pub async fn get_my_wins(&self) -> crate::welfare::MyWinsPayload {
+    return crate::welfare::MyWinsPayload::empty();
     let (fallback_url, token) = self.resolve_optional_welfare_server_and_token().await;
     crate::welfare::fetch_my_wins(fallback_url.as_deref(), token.as_deref()).await
   }
@@ -4890,6 +4937,7 @@ impl SessionManager {
     &self,
     win_id: String,
   ) -> Result<crate::welfare::LotteryWinItem, String> {
+    return crate::local_only::blocked();
     let (url, token, _) = self.resolve_logged_account_credentials().await?;
     crate::welfare::claim_lottery_win(&url, &token, &win_id).await
   }
@@ -4898,16 +4946,19 @@ impl SessionManager {
     &self,
     round_id: Option<String>,
   ) -> Result<crate::welfare::LotteryJoinResult, String> {
+    return crate::local_only::blocked();
     let (url, token, _) = self.resolve_logged_account_credentials().await?;
     crate::welfare::join_lottery(&url, &token, round_id).await
   }
 
   pub async fn send_account_email_code(&self, email: String) -> Result<String, String> {
+    return crate::local_only::blocked();
     let (url, token, _) = self.resolve_logged_account_credentials().await?;
     crate::welfare::send_account_email_code(&url, &token, &email).await
   }
 
   pub async fn bind_account_email(&self, email: String, code: String) -> Result<String, String> {
+    return crate::local_only::blocked();
     let (url, token, _) = self.resolve_logged_account_credentials().await?;
     crate::welfare::bind_account_email(&url, &token, &email, &code).await
   }
