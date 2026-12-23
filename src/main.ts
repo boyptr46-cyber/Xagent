@@ -409,7 +409,9 @@ type SettingsTab = "general" | "appearance" | "automation" | "broadcast" | "noti
 
 const BROADCAST_PROMPT_STORAGE_KEY = "diehao_broadcast_prompt";
 const BROADCAST_CHANNEL_STORAGE_KEY = "diehao_broadcast_channel";
-const BROADCAST_DEFAULT_PROMPT = "你好";
+const BROADCAST_DEFAULT_PROMPT = "Halo";
+const BROADCAST_SELECTED_STORAGE_KEY = "diehao_broadcast_selected";
+const BROADCAST_DELAY_STORAGE_KEY = "diehao_broadcast_delay_secs";
 const BROADCAST_PROTOCOL_PROVIDERS: readonly ProviderId[] = ["muse", "hark", "cue", "xiaodou", "dot", "gemini"];
 
 type ModalMode =
@@ -621,6 +623,10 @@ type ModalMode =
       broadcastPrompt: string;
       broadcastSending?: boolean;
       broadcastProgress?: { total: number; done: number; succeeded: number; failed: number; errors: string[] } | null;
+      broadcastSelected: string[];
+      broadcastDelaySecs: number;
+      broadcastStopRequested?: boolean;
+      broadcastResults?: Array<{ key: string; label: string; status: "waiting" | "sending" | "sent" | "failed" | "skipped"; error?: string }>;
       error?: string;
       saving?: boolean;
     }
@@ -6006,6 +6012,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
           ${extTabsHtml}
+          <button class="lg-topbar-chip" data-open-broadcast-settings title="Broadcast chat langsung ke akun terpilih" type="button">Broadcast</button>
           <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
           ${renderSponsorsTopbarChip()}
           ${renderWelfareTopbarChip()}
@@ -6052,7 +6059,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理叠号账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${showProUi && isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
         })()}
         <button id="sync-btn" class="glass-icon-pill ${syncInd?.dotClass === "online" ? "active" : ""}" title="${escapeHtml(syncInd ? syncInd.tooltip : t("多端加密同步"))}" type="button">${ICON_SYNC}</button>
-        ${updateState.result?.hasUpdate ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
+        <button id="check-update-btn" class="lg-topbar-chip ${updateState.result?.hasUpdate ? "active" : ""}" title="Cek pembaruan dari fork Noah" type="button">${updateState.result?.hasUpdate ? `Update v${escapeHtml(updateState.result.latestVersion)}` : "Update"}</button>
         ${winControls}
       </div>
     </header>
@@ -8960,12 +8967,7 @@ function formatProgressSummary(evt: UpdateProgressEvent): string {
 }
 
 async function runCheckForUpdates(silent: boolean): Promise<void> {
-  // Mode lokal aman: updater upstream/pengembang diblokir.
-  void silent;
-  updateState.checking = false;
-  updateState.result = null;
-  updateState.error = null;
-  return;
+  // Update hanya dari GitHub Release fork Noah; backend menolak host lain.
   if (updateState.checking || updateState.installing) return;
   updateState.checking = true;
   if (!silent) {
@@ -9011,8 +9013,6 @@ async function maybeAutoCheckForUpdates(): Promise<void> {
 }
 
 async function runDownloadAndInstall(): Promise<void> {
-  // Mode lokal aman: instalasi update dari aplikasi diblokir.
-  return;
   const res = updateState.result as NonNullable<typeof updateState.result>;
   if (!res?.downloadUrl || updateState.checking || updateState.installing) return;
   updateState.installing = true;
@@ -9367,109 +9367,40 @@ function currentProvider(state: ManagerSnapshot): ProviderInfo {
 
 function renderUpdateModal(): string {
   const res = updateState.result;
-  const curVer = res ? res.currentVersion : "...";
   const hasUpdate = Boolean(res?.hasUpdate);
-  const title = hasUpdate
-    ? t("发现新版本 v{0}", escapeHtml(res!.latestVersion))
-    : t("检查更新");
-
-  const versionRow = res
-    ? `
-      <div class="update-version-row">
-        <span class="update-version-pill">${tHtml("当前 v{0}", escapeHtml(curVer))}</span>
-        ${
-          hasUpdate
-            ? `<span>→</span><span class="update-version-pill latest">${tHtml("最新 v{0}", escapeHtml(res.latestVersion))}</span>`
-            : ""
-        }
-        ${res.size ? `<span class="update-size-label">${escapeHtml(formatBytes(res.size))}</span>` : ""}
-      </div>
-    `
-    : `<div class="modal-desc">${tHtml("正在连接 GitHub Releases 检查版本信息...")}</div>`;
-
+  const canInstall = hasUpdate && Boolean(res?.downloadUrl);
+  const busy = updateState.checking || updateState.installing || updateState.outcomeStatus === "restarting";
   let bodyHtml = "";
   if (updateState.checking && !res) {
-    bodyHtml = `
-      <div class="update-progress-wrap">
-        <div class="update-progress-track"><div class="update-progress-fill indeterminate"></div></div>
-      </div>
-    `;
-  } else if (res) {
-    const noteText = res.releaseNotes.trim();
-    if (hasUpdate) {
-      bodyHtml += `<div class="update-notes">${escapeHtml(noteText || t("包含稳定性改进与问题修复。"))}</div>`;
-      if (!res.downloadUrl) {
-        bodyHtml += `<div class="modal-desc">${tHtml("当前发布尚未包含本平台自动安装包，请点击「发布页」手动下载。")}</div>`;
-      }
-    } else {
-      bodyHtml += `<div class="modal-desc">${escapeHtml(noteText || t("当前已是最新版本。"))}</div>`;
+    bodyHtml = `<div class="modal-desc">Memeriksa pembaruan…</div>`;
+  } else if (hasUpdate) {
+    bodyHtml = `<div class="modal-desc">Ada versi baru v${escapeHtml(res!.latestVersion)}. Tekan tombol di bawah, aplikasi terpasang menimpa yang lama dan profil akun tetap.</div>`;
+    if (!res!.downloadUrl) {
+      bodyHtml += `<div class="modal-desc">Paket update untuk perangkat ini belum tersedia.</div>`;
     }
+  } else if (res) {
+    bodyHtml = `<div class="modal-desc">Sudah versi terbaru (v${escapeHtml(res.currentVersion)}).</div>`;
   }
-
   const prog = updateState.progress;
-  const showProgress =
-    prog &&
-    prog.stage !== "error" &&
-    (updateState.installing ||
-      updateState.outcomeStatus === "restarting" ||
-      prog.stage === "ready");
-  if (showProgress) {
-    lastRenderedUpdateStage = prog.stage;
-    const isIndeterminate = prog.percent === null;
-    const widthStyle = isIndeterminate ? "" : `style="width:${Math.max(0, Math.min(100, prog.percent!))}%"`;
-    bodyHtml += `
-      <div class="update-progress-wrap">
-        <div class="update-progress-meta">
-          <span id="update-progress-text">${escapeHtml(tBackend(prog.message))}</span>
-          <span id="update-progress-pct" class="update-progress-pct">${escapeHtml(formatProgressSummary(prog))}</span>
-        </div>
-        <div class="update-progress-track">
-          <div id="update-progress-bar" class="update-progress-fill ${isIndeterminate ? "indeterminate" : ""}" ${widthStyle}></div>
-        </div>
-      </div>
-    `;
+  if (prog && (updateState.installing || prog.stage === "ready")) {
+    bodyHtml += `<div class="modal-desc">${escapeHtml(tBackend(prog.message))} ${escapeHtml(formatProgressSummary(prog))}</div>`;
   }
-
   if (updateState.outcomeMessage) {
     bodyHtml += `<div class="update-outcome-box">${escapeHtml(tBackend(updateState.outcomeMessage))}</div>`;
   }
   if (updateState.error) {
     bodyHtml += `<div class="update-error-box">${escapeHtml(tBackend(updateState.error))}</div>`;
   }
-
-  const canInstall = hasUpdate && Boolean(res?.downloadUrl);
-  const disablePrimary =
-    updateState.checking ||
-    updateState.installing ||
-    updateState.outcomeStatus === "restarting";
   const primaryBtn = canInstall
-    ? `<button id="update-install-btn" class="btn primary" type="button" ${disablePrimary ? "disabled" : ""}>${
-        updateState.installing
-          ? t("更新中...")
-          : updateState.outcomeStatus === "needs_permission"
-            ? t("已授权，继续安装")
-            : snapshot?.platform === "ios"
-              ? t("前往下载 IPA")
-              : t("立即下载并更新")
-      }</button>`
-    : `<button id="update-recheck-btn" class="btn primary" type="button" ${disablePrimary ? "disabled" : ""}>${
-        updateState.checking ? t("检查中...") : t("重新检查")
-      }</button>`;
-
-  const pageBtn = res?.releasePageUrl
-    ? `<button id="update-open-page-btn" class="btn" type="button">${tHtml("发布页")}</button>`
-    : "";
-
+    ? `<button id="update-install-btn" class="btn primary" style="flex:1;padding:14px;font-size:16px;" type="button" ${busy ? "disabled" : ""}>${updateState.installing ? "Mengunduh & memasang…" : "Unduh & Pasang Update"}</button>`
+    : `<button id="update-recheck-btn" class="btn primary" style="flex:1;padding:14px;font-size:16px;" type="button" ${busy ? "disabled" : ""}>${updateState.checking ? "Memeriksa…" : "Cek Lagi"}</button>`;
   return `
     <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
       <div class="modal-card">
-        <div class="modal-title">${title}</div>
-        ${versionRow}
+        <div class="modal-title">Update</div>
         ${bodyHtml}
         <div class="modal-footer">
-          <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>
-          <button id="update-community-btn" class="btn" type="button">${tHtml("交流群")}</button>
-          ${pageBtn}
+          <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>Tutup</button>
           ${primaryBtn}
         </div>
       </div>
@@ -10749,7 +10680,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { id: "general", label: t("常规") },
       { id: "appearance", label: t("外观") },
       { id: "automation", label: t("智能与保活") },
-      { id: "broadcast" as const, label: t("一键群发") },
+      { id: "broadcast" as const, label: "Broadcast" },
       { id: "notifications", label: t("消息提醒") },
       ...(!isMobile ? [{ id: "integrations" as const, label: t("扩展与通道") }] : []),
       { id: "network" as const, label: t("网络与诊断") },
@@ -10760,6 +10691,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       : "general";
 
     const generalTabHtml = `
+      <div class="appearance-section">
+        <div class="appearance-row-head">
+          <div>
+            <div class="appearance-title">Profil & Akun</div>
+            <div class="appearance-sub">Cadangkan profil sebelum update supaya akun chat yang sudah dimasukkan tidak hilang. File cadangan berisi sesi akun: simpan aman, jangan dibagikan, dan tidak dikirim ke server mana pun.</div>
+          </div>
+        </div>
+        <div class="broadcast-send-actions" style="justify-content:flex-start;">
+          <button id="modal-profile-backup-btn" class="btn primary" type="button">Cadangkan Profil</button>
+          <button id="modal-profile-restore-btn" class="btn" type="button">Pulihkan Profil</button>
+        </div>
+        <div id="modal-profile-backup-status" class="modal-hint" style="margin-top:8px;"></div>
+        <div class="appearance-sub">Pulihkan memakai file cadangan yang dipilih, lalu aplikasi perlu ditutup dan dibuka lagi. Cookie sesi platform web di folder webview tidak ikut file cadangan.</div>
+      </div>
       <label class="setting-row" for="modal-language-select">
         <span class="setting-label">${tHtml("界面语言")}</span>
         <select id="modal-language-select" class="modal-input setting-select">
@@ -11308,107 +11253,79 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="modal-hint">${tHtml("本页外观与毛玻璃选项即时生效并自动保存在本地；其余分页设置请点击右下角「保存」。")}</div>
     `;
 
-    const availableBroadcastChannels = BROADCAST_PROTOCOL_PROVIDERS.map((pid) => ({
-      providerId: pid,
-      label: getBrainProviderShortLabel(pid, state),
-      accounts: state.accounts.filter((a) => a.providerId === pid && a.authState === "authenticated"),
-    })).filter((item) => item.accounts.length > 0);
-    const totalBroadcastAccounts = availableBroadcastChannels.reduce((sum, item) => sum + item.accounts.length, 0);
-    const validBroadcastChannelValues = new Set<string>([
-      ...(availableBroadcastChannels.length >= 2 ? ["all"] : []),
-      ...availableBroadcastChannels.map((item) => item.providerId),
-    ]);
-    const effectiveBroadcastChannel = validBroadcastChannelValues.has(modal.broadcastChannel)
-      ? modal.broadcastChannel
-      : availableBroadcastChannels.length >= 2
-      ? "all"
-      : availableBroadcastChannels[0]?.providerId ?? "";
-    const broadcastTargets =
-      effectiveBroadcastChannel === "all"
-        ? availableBroadcastChannels.flatMap((item) => item.accounts)
-        : availableBroadcastChannels.find((item) => item.providerId === effectiveBroadcastChannel)?.accounts ?? [];
+    const broadcastAccounts = state.accounts.filter((a) =>
+      BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId)
+    );
+    const broadcastKeyOf = (a: AccountRecord) => `${a.providerId}:${a.uuid}`;
+    const broadcastSelectedSet = new Set(modal.broadcastSelected);
+    const broadcastTargets = broadcastAccounts.filter(
+      (a) => a.authState === "authenticated" && broadcastSelectedSet.has(broadcastKeyOf(a))
+    );
     const broadcastSending = Boolean(modal.broadcastSending);
     const broadcastProg = modal.broadcastProgress ?? null;
-    const broadcastPreviewNames = broadcastTargets
-      .slice(0, 6)
-      .map((a) => a.alias || a.uuid)
-      .join("、");
-    const broadcastPreviewSuffix =
-      broadcastTargets.length > 6 ? t(" 等 {0} 个", String(broadcastTargets.length)) : "";
-    const broadcastPromptIsDefault = (modal.broadcastPrompt.trim() || BROADCAST_DEFAULT_PROMPT) === BROADCAST_DEFAULT_PROMPT && modal.broadcastPrompt === BROADCAST_DEFAULT_PROMPT;
+    const broadcastResults = modal.broadcastResults ?? [];
+    const broadcastStatusLabel = (st: string) =>
+      st === "sent" ? "Terkirim" : st === "sending" ? "Mengirim…" : st === "failed" ? "Gagal" : st === "skipped" ? "Dilewati" : "Menunggu";
     const broadcastTabHtml = `
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
-            <div class="appearance-title">${tHtml("一键群发消息")}</div>
-            <div class="appearance-sub">${tHtml("手动触发，同时向所选渠道下的所有已登录账号发送一条消息；未登录渠道自动隐藏。")}</div>
+            <div class="appearance-title">Broadcast Chat Langsung</div>
+            <div class="appearance-sub">Centang akun, tulis pesan, tekan Kirim. Selesai.</div>
           </div>
         </div>
-        <label class="setting-row broadcast-channel-row" for="modal-broadcast-channel">
-          <span class="setting-label">${tHtml("发送渠道")}</span>
-          <select id="modal-broadcast-channel" class="modal-input setting-select" ${broadcastSending || availableBroadcastChannels.length === 0 ? "disabled" : ""}>
-            ${
-              availableBroadcastChannels.length === 0
-                ? `<option value="" disabled selected>${tHtml("暂无已登录渠道")}</option>`
-                : `${
-                    availableBroadcastChannels.length >= 2
-                      ? `<option value="all" ${effectiveBroadcastChannel === "all" ? "selected" : ""}>${tHtml("全部已登录渠道（共 {0} 个账号）", String(totalBroadcastAccounts))}</option>`
-                      : ""
-                  }${availableBroadcastChannels
-                    .map(
-                      (item) =>
-                        `<option value="${escapeHtml(item.providerId)}" ${effectiveBroadcastChannel === item.providerId ? "selected" : ""}>${escapeHtml(t("{0}（{1} 个已登录）", item.label, String(item.accounts.length)))}</option>`
-                    )
-                    .join("")}`
-            }
-          </select>
-        </label>
-        <div class="appearance-sub" style="margin-top:6px;">
+        <div class="broadcast-send-actions" style="margin:8px 0;">
+          <button id="modal-broadcast-select-all-btn" class="btn" type="button" ${broadcastSending ? "disabled" : ""}>Pilih semua</button>
+          <button id="modal-broadcast-select-none-btn" class="btn" type="button" ${broadcastSending ? "disabled" : ""}>Batalkan pilihan</button>
+          <span class="appearance-sub">${broadcastTargets.length} akun terpilih</span>
+        </div>
+        <div class="broadcast-account-list">
           ${
-            broadcastTargets.length > 0
-              ? `${tHtml("目标账号（{0}）：", String(broadcastTargets.length))}${escapeHtml(broadcastPreviewNames)}${escapeHtml(broadcastPreviewSuffix)}`
-              : tHtml("当前没有可发送的已登录协议渠道账号，请先完成对应渠道登录。")
+            broadcastAccounts.length === 0
+              ? `<div class="appearance-sub">Belum ada akun chat langsung. Tambahkan dan login akun dulu.</div>`
+              : broadcastAccounts
+                  .map((a) => {
+                    const key = broadcastKeyOf(a);
+                    const loggedIn = a.authState === "authenticated";
+                    const result = broadcastResults.find((r) => r.key === key);
+                    return `<label class="broadcast-account-row">
+                      <input type="checkbox" data-broadcast-account="${escapeHtml(key)}" ${broadcastSelectedSet.has(key) && loggedIn ? "checked" : ""} ${broadcastSending || !loggedIn ? "disabled" : ""} />
+                      <span class="broadcast-account-main">
+                        <span>${escapeHtml(a.alias || a.uuid)}</span>
+                        <span class="appearance-sub">${escapeHtml(getBrainProviderShortLabel(a.providerId, state))} · ${loggedIn ? "Sudah login" : "Belum login"}</span>
+                      </span>
+                      ${result ? `<span class="broadcast-status broadcast-status-${result.status}">${broadcastStatusLabel(result.status)}${result.error ? `: ${escapeHtml(result.error)}` : ""}</span>` : ""}
+                    </label>`;
+                  })
+                  .join("")
           }
         </div>
       </div>
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
-            <div class="appearance-title">${tHtml("发送内容")}</div>
-            <div class="appearance-sub">${tHtml("预置为「你好」，可直接修改；留空时仍默认发送「你好」。")}</div>
+            <div class="appearance-title">Isi pesan</div>
+            <div class="appearance-sub">Pesan yang sama dikirim ke semua akun terpilih.</div>
           </div>
-          <button id="modal-broadcast-reset-btn" class="btn" type="button" ${broadcastSending || broadcastPromptIsDefault ? "disabled" : ""}>${tHtml("恢复默认")}</button>
         </div>
-        <textarea id="modal-broadcast-prompt" class="modal-input" rows="3" style="width:100%;margin-top:8px;resize:vertical;" placeholder="${tHtml("留空默认发送：你好")}" ${broadcastSending ? "disabled" : ""}>${escapeHtml(modal.broadcastPrompt)}</textarea>
-        <div class="broadcast-send-actions">
-          <button id="modal-broadcast-send-btn" class="btn primary" type="button" ${broadcastSending || broadcastTargets.length === 0 ? "disabled" : ""}>
-            ${
-              broadcastSending && broadcastProg
-                ? tHtml("发送中 ({0}/{1})...", String(broadcastProg.done), String(broadcastProg.total))
-                : tHtml("一键发送（{0} 个账号）", String(broadcastTargets.length))
-            }
+        <textarea id="modal-broadcast-prompt" class="modal-input" rows="4" style="width:100%;margin-top:8px;resize:vertical;" placeholder="Tulis pesan broadcast…" ${broadcastSending ? "disabled" : ""}>${escapeHtml(modal.broadcastPrompt)}</textarea>
+        <div class="broadcast-send-actions" style="margin-top:10px;">
+          <button id="modal-broadcast-send-btn" class="btn primary" type="button" ${broadcastSending || broadcastTargets.length === 0 || !modal.broadcastPrompt.trim() ? "disabled" : ""}>
+            ${broadcastSending && broadcastProg ? `Mengirim (${broadcastProg.done}/${broadcastProg.total})…` : `Kirim ke ${broadcastTargets.length} akun`}
           </button>
+          ${broadcastSending ? `<button id="modal-broadcast-stop-btn" class="btn danger-outline" type="button">Stop</button>` : ""}
         </div>
         ${
           broadcastProg
-            ? `
-              <div class="modal-hint" style="margin-top:10px;">
-                ${
-                  broadcastSending
-                    ? tHtml("正在派发：{0} / {1}（成功 {2}，失败 {3}）", String(broadcastProg.done), String(broadcastProg.total), String(broadcastProg.succeeded), String(broadcastProg.failed))
-                    : tHtml("已完成：成功 {0} 个，失败 {1} 个", String(broadcastProg.succeeded), String(broadcastProg.failed))
-                }
-              </div>
-              ${
-                broadcastProg.errors.length > 0
-                  ? `<div class="update-error-box" style="margin-top:6px;white-space:pre-wrap;">${escapeHtml(broadcastProg.errors.join("\n"))}</div>`
-                  : ""
-              }
-            `
+            ? `<div class="modal-hint" style="margin-top:10px;">${
+                broadcastSending
+                  ? `Sedang mengirim: ${broadcastProg.done} / ${broadcastProg.total} (berhasil ${broadcastProg.succeeded}, gagal ${broadcastProg.failed})`
+                  : `Selesai: berhasil ${broadcastProg.succeeded} akun, gagal ${broadcastProg.failed} akun${broadcastProg.done < broadcastProg.total ? `, berhenti di ${broadcastProg.done} dari ${broadcastProg.total}` : ""}`
+              }</div>`
             : ""
         }
       </div>
-      <div class="modal-hint">${tHtml("发送渠道与提示词自动保存在本地；点击「一键发送」后后台并发执行各账号回复。")}</div>
+      
     `;
 
     const tabBodyHtml =
@@ -15069,8 +14986,8 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           <button class="me-cell" type="button" data-open-broadcast-settings>
             <span class="me-cell-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg></span>
             <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("一键群发")}</span>
-              <span class="me-cell-sub">${tHtml("同时向指定渠道已登录账号发送消息")}</span>
+              <span class="me-cell-label">Broadcast</span>
+              <span class="me-cell-sub">Kirim pesan sekali ke chat langsung akun terpilih</span>
             </span>
             <span class="me-cell-val">${state.accounts.filter((a) => BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId) && a.authState === "authenticated").length}</span>
             <span class="me-cell-arrow">›</span>
@@ -15115,7 +15032,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           <button id="check-update-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_UPDATE}</span>
             <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("检查更新")}</span>
+              <span class="me-cell-label">Update / Cek Pembaruan</span>
             </span>
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
@@ -22927,13 +22844,38 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       broadcastPrompt: (() => {
         try {
           const saved = localStorage.getItem(BROADCAST_PROMPT_STORAGE_KEY);
-          return saved !== null ? saved : BROADCAST_DEFAULT_PROMPT;
+          return saved !== null && saved !== "你好" ? saved : BROADCAST_DEFAULT_PROMPT;
         } catch {
           return BROADCAST_DEFAULT_PROMPT;
         }
       })(),
       broadcastSending: false,
       broadcastProgress: null,
+      broadcastSelected: (() => {
+        const loggedInKeys = state.accounts
+          .filter((a) => BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId) && a.authState === "authenticated")
+          .map((a) => `${a.providerId}:${a.uuid}`);
+        try {
+          const saved = localStorage.getItem(BROADCAST_SELECTED_STORAGE_KEY);
+          if (saved !== null) {
+            const parsed = JSON.parse(saved) as unknown;
+            if (Array.isArray(parsed)) {
+              return parsed.filter((k): k is string => typeof k === "string" && loggedInKeys.includes(k));
+            }
+          }
+        } catch {}
+        return loggedInKeys;
+      })(),
+      broadcastDelaySecs: (() => {
+        try {
+          const saved = Number(localStorage.getItem(BROADCAST_DELAY_STORAGE_KEY));
+          return Number.isFinite(saved) && saved >= 0 && saved <= 60 ? Math.round(saved) : 4;
+        } catch {
+          return 4;
+        }
+      })(),
+      broadcastStopRequested: false,
+      broadcastResults: [],
     };
     await setModal(openingModal);
     requestAnimationFrame(() => {
@@ -26916,79 +26858,148 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.autoApprove = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
-  document.querySelector<HTMLSelectElement>("#modal-broadcast-channel")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "settings") return;
-    const val = (ev.currentTarget as HTMLSelectElement).value;
-    modal.broadcastChannel = val;
-    modal.broadcastProgress = null;
+  const profileStatusEl = document.querySelector<HTMLElement>("#modal-profile-backup-status");
+  const runProfileAction = async (command: string, busyText: string) => {
+    if (profileStatusEl) profileStatusEl.textContent = busyText;
     try {
-      localStorage.setItem(BROADCAST_CHANNEL_STORAGE_KEY, val);
+      const res = await invoke<{ path: string; size: number; message: string } | null>(command);
+      if (profileStatusEl) {
+        profileStatusEl.textContent = res ? `${res.message} (${res.path})` : "Dibatalkan.";
+      }
+    } catch (err) {
+      if (profileStatusEl) profileStatusEl.textContent = `Gagal: ${String(err)}`;
+    }
+  };
+  document.querySelector<HTMLButtonElement>("#modal-profile-backup-btn")?.addEventListener("click", () => {
+    void runProfileAction("export_profile_backup", "Membuat cadangan profil…");
+  });
+  document.querySelector<HTMLButtonElement>("#modal-profile-restore-btn")?.addEventListener("click", () => {
+    void runProfileAction("restore_profile_backup", "Memeriksa file cadangan…");
+  });
+  const saveBroadcastSelection = () => {
+    if (modal.kind !== "settings") return;
+    try {
+      localStorage.setItem(BROADCAST_SELECTED_STORAGE_KEY, JSON.stringify(modal.broadcastSelected));
     } catch {}
+  };
+  document.querySelectorAll<HTMLInputElement>("[data-broadcast-account]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (modal.kind !== "settings" || modal.broadcastSending) return;
+      const key = cb.dataset.broadcastAccount || "";
+      const set = new Set(modal.broadcastSelected);
+      if (cb.checked) set.add(key);
+      else set.delete(key);
+      modal.broadcastSelected = [...set];
+      modal.broadcastProgress = null;
+      modal.broadcastResults = [];
+      saveBroadcastSelection();
+      render();
+    });
+  });
+  document.querySelector<HTMLButtonElement>("#modal-broadcast-select-all-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || modal.broadcastSending || !snapshot) return;
+    modal.broadcastSelected = snapshot.accounts
+      .filter((a) => BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId) && a.authState === "authenticated")
+      .map((a) => `${a.providerId}:${a.uuid}`);
+    modal.broadcastProgress = null;
+    modal.broadcastResults = [];
+    saveBroadcastSelection();
+    render();
+  });
+  document.querySelector<HTMLButtonElement>("#modal-broadcast-select-none-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || modal.broadcastSending) return;
+    modal.broadcastSelected = [];
+    modal.broadcastProgress = null;
+    modal.broadcastResults = [];
+    saveBroadcastSelection();
     render();
   });
   document.querySelector<HTMLTextAreaElement>("#modal-broadcast-prompt")?.addEventListener("input", (ev) => {
     if (modal.kind !== "settings") return;
-    const val = (ev.currentTarget as HTMLTextAreaElement).value;
-    modal.broadcastPrompt = val;
+    modal.broadcastPrompt = (ev.currentTarget as HTMLTextAreaElement).value;
     try {
-      localStorage.setItem(BROADCAST_PROMPT_STORAGE_KEY, val);
+      localStorage.setItem(BROADCAST_PROMPT_STORAGE_KEY, modal.broadcastPrompt);
     } catch {}
+    const sendBtn = document.querySelector<HTMLButtonElement>("#modal-broadcast-send-btn");
+    if (sendBtn && !modal.broadcastSending) {
+      sendBtn.disabled = modal.broadcastSelected.length === 0 || !modal.broadcastPrompt.trim();
+    }
   });
-  document.querySelector<HTMLButtonElement>("#modal-broadcast-reset-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "settings" || modal.broadcastSending) return;
-    modal.broadcastPrompt = BROADCAST_DEFAULT_PROMPT;
+  document.querySelector<HTMLInputElement>("#modal-broadcast-delay")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "settings") return;
+    const raw = Number((ev.currentTarget as HTMLInputElement).value);
+    modal.broadcastDelaySecs = Number.isFinite(raw) ? Math.max(0, Math.min(60, Math.round(raw))) : 4;
     try {
-      localStorage.setItem(BROADCAST_PROMPT_STORAGE_KEY, BROADCAST_DEFAULT_PROMPT);
+      localStorage.setItem(BROADCAST_DELAY_STORAGE_KEY, String(modal.broadcastDelaySecs));
     } catch {}
+    render();
+  });
+  document.querySelector<HTMLButtonElement>("#modal-broadcast-stop-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || !modal.broadcastSending) return;
+    modal.broadcastStopRequested = true;
     render();
   });
   document.querySelector<HTMLButtonElement>("#modal-broadcast-send-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "settings" || currentModal.broadcastSending || !snapshot) return;
-    const available = BROADCAST_PROTOCOL_PROVIDERS.map((pid) => ({
-      providerId: pid,
-      accounts: snapshot!.accounts.filter((a) => a.providerId === pid && a.authState === "authenticated"),
-    })).filter((item) => item.accounts.length > 0);
-    if (available.length === 0) return;
-    const validVals = new Set<string>([
-      ...(available.length >= 2 ? ["all"] : []),
-      ...available.map((item) => item.providerId),
-    ]);
-    const channel = validVals.has(currentModal.broadcastChannel)
-      ? currentModal.broadcastChannel
-      : available.length >= 2
-      ? "all"
-      : available[0].providerId;
-    const targets =
-      channel === "all"
-        ? available.flatMap((item) => item.accounts)
-        : available.find((item) => item.providerId === channel)?.accounts ?? [];
-    if (targets.length === 0) return;
-    const content = currentModal.broadcastPrompt.trim() || BROADCAST_DEFAULT_PROMPT;
+    const selected = new Set(currentModal.broadcastSelected);
+    const targets = snapshot.accounts.filter(
+      (a) =>
+        BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId) &&
+        a.authState === "authenticated" &&
+        selected.has(`${a.providerId}:${a.uuid}`)
+    );
+    const content = currentModal.broadcastPrompt.trim();
+    if (targets.length === 0 || !content) return;
+    const delayMs = Math.max(0, Math.min(60, currentModal.broadcastDelaySecs)) * 1000;
     const progress = { total: targets.length, done: 0, succeeded: 0, failed: 0, errors: [] as string[] };
+    const results = targets.map((a) => ({
+      key: `${a.providerId}:${a.uuid}`,
+      label: a.alias || a.uuid,
+      status: "waiting" as "waiting" | "sending" | "sent" | "failed" | "skipped",
+      error: undefined as string | undefined,
+    }));
     currentModal.broadcastSending = true;
+    currentModal.broadcastStopRequested = false;
     currentModal.broadcastProgress = progress;
+    currentModal.broadcastResults = results;
     render();
     try {
-      for (const acc of targets) {
+      for (let i = 0; i < targets.length; i += 1) {
+        if (currentModal.broadcastStopRequested) {
+          for (let j = i; j < results.length; j += 1) results[j].status = "skipped";
+          break;
+        }
+        const acc = targets[i];
+        results[i].status = "sending";
+        if (modal === currentModal) render();
         try {
-          const nextSnap = await invoke<ManagerSnapshot>("send_direct_message", {
+          snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
             providerId: acc.providerId,
             uuid: acc.uuid,
             content,
           });
-          snapshot = nextSnap;
           progress.succeeded += 1;
+          results[i].status = "sent";
         } catch (err) {
           progress.failed += 1;
+          results[i].status = "failed";
+          results[i].error = String(err);
           progress.errors.push(`${acc.alias || acc.uuid}: ${String(err)}`);
         } finally {
           progress.done += 1;
           if (modal === currentModal) render();
         }
+        if (i < targets.length - 1 && delayMs > 0 && !currentModal.broadcastStopRequested) {
+          const waitUntil = Date.now() + delayMs;
+          while (Date.now() < waitUntil && !currentModal.broadcastStopRequested) {
+            await new Promise((resolve) => setTimeout(resolve, Math.min(250, waitUntil - Date.now())));
+          }
+        }
       }
     } finally {
       currentModal.broadcastSending = false;
+      currentModal.broadcastStopRequested = false;
       if (modal === currentModal) render();
     }
   });

@@ -1,4 +1,4 @@
-# Diehao (Pengelola Akun Multi-Agen)
+# Xtenzu (Pengelola Akun Multi-Agen)
 
 > **Fork lokal aman Noah:** fork ini hanya untuk menjalankan aplikasi secara lokal dan terhubung langsung ke platform AI, penyedia API, atau proxy yang dipilih pengguna. Sinkronisasi cloud/relay/LAN/WebDAV/Gist, akun/server pengembang, telemetri, sponsor/lotere, updater upstream, ekspor cookie/akun, remote control/computer use, MCP eksternal/lokal, bridge/extension browser, kanal IM, CLI lokal, dan overlay Pro tertutup diblokir di backend. **Jangan memakai installer/APK rilis resmi upstream untuk fork ini** karena binary resmi dapat berisi modul Pro tertutup dan server pengembang yang tidak ada di source publik. Gunakan hanya build dari fork `boyptr46-cyber/Xagent`. Bahasa Indonesia adalah bahasa bawaan.
 
@@ -17,11 +17,11 @@
 
 ---
 
-**Diehao** adalah ruang kerja multi-akun AI lintas platform yang dibangun dengan Tauri 2 (macOS / Windows / Android / iOS). Masukkan akun AI dari banyak platform ke dalam satu aplikasi, masing-masing masuk secara terpisah tanpa tercampur, dan bisa diajak berkolaborasi dalam grup, dipisah IP-nya, serta disinkronkan ke ponsel.
+**Xtenzu** adalah ruang kerja multi-akun AI lintas platform yang dibangun dengan Tauri 2 (macOS / Windows / Android / iOS). Masukkan akun AI dari banyak platform ke dalam satu aplikasi, masing-masing masuk secara terpisah tanpa tercampur, dan bisa diajak berkolaborasi dalam grup, dipisah IP-nya, serta disinkronkan ke ponsel.
 
 ## Mulai Cepat 3 Menit
 
-1. **Instal dan buka**: Unduh paket instalasi yang sesuai dari [Releases](https://github.com/boyptr46-cyber/Xagent/releases). Jika macOS menampilkan peringatan “rusak”, seret aplikasi ke folder Applications lalu jalankan `xattr -rd com.apple.quarantine /Applications/叠号.app`; pada Windows, klik “Info selengkapnya → Tetap jalankan” pada jendela yang muncul.
+1. **Instal dan buka**: Unduh paket instalasi yang sesuai dari [Releases](https://github.com/boyptr46-cyber/Xagent/releases). Jika macOS menampilkan peringatan “rusak”, seret aplikasi ke folder Applications lalu jalankan `xattr -rd com.apple.quarantine /Applications/Xtenzu.app`; pada Windows, klik “Info selengkapnya → Tetap jalankan” pada jendela yang muncul.
 2. **Tambah akun pertama**: Pilih platform di sebelah kiri → klik **「+ Tambah」** di kanan atas untuk masuk. Jika masuk Google terblokir, masuk dulu di Chrome lalu ekspor Cookie dan tempel untuk mengimpornya.
 3. **Aktifkan fitur lanjutan sesuai kebutuhan**: Banyak akun dan khawatir IP tercampur → gunakan **pool proxy** bawaan; ingin memakai di ponsel → pasang build fork yang sama dan masuk lagi di ponsel (sinkronisasi diblokir); ingin beberapa AI bekerja bersama → **buat grup**.
 
@@ -73,7 +73,7 @@ Buka [GitHub Releases](https://github.com/boyptr46-cyber/Xagent/releases) untuk 
 
 | Platform | File | Keterangan |
 | --- | --- | --- |
-| macOS | `account-manager-macos-universal.dmg` | Apple Silicon & Intel (macOS 14+); seret dulu ke `/Applications`, jika terblokir jalankan `xattr -rd com.apple.quarantine /Applications/叠号.app` |
+| macOS | `account-manager-macos-universal.dmg` | Apple Silicon & Intel (macOS 14+); seret dulu ke `/Applications`, jika terblokir jalankan `xattr -rd com.apple.quarantine /Applications/Xtenzu.app` |
 | Windows | `account-manager-windows-x64-setup.exe` | x64 (Win 10 / 11); jika SmartScreen muncul klik 「Info selengkapnya → Tetap jalankan」, Win10 versi ringkas perlu memasang WebView2 |
 | Android | `account-manager-android-universal-release.apk` | Android 7.0+ (penyelarasan halaman 16KB, kompatibel Android 15/16); izinkan instalasi dari sumber tidak dikenal, mendukung verifikasi pembaruan dalam aplikasi |
 | iOS | `account-manager-ios-unsigned.ipa` | Paket belum ditandatangani iOS 17.0+ (popup sistem Bahasa Mandarin Sederhana), perlu tanda tangan sendiri dengan Sideloadly / SideStore / AltStore |

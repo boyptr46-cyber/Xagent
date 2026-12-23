@@ -13,6 +13,7 @@ mod mcp_bridge;
 mod note_agent;
 mod observability;
 mod platform;
+mod profile_backup;
 mod protocol_client;
 mod protocol_cue;
 mod protocol_dot;
@@ -1366,8 +1367,8 @@ async fn set_app_language(
   #[cfg(desktop)]
   {
     let (toggle, quit, tooltip) = match language.as_str() {
-      "id" => ("Tampilkan / Sembunyikan Jendela", "Keluar dari Diehao", "Diehao · Pengelola Akun AI"),
-      "en" => ("Show / Hide Window", "Quit Diehao", "Diehao · AI Account Manager"),
+      "id" => ("Tampilkan / Sembunyikan Jendela", "Keluar dari Xtenzu", "Xtenzu · Pengelola Akun AI"),
+      "en" => ("Show / Hide Window", "Quit Xtenzu", "Xtenzu · AI Account Manager"),
       _ => ("显示 / 隐藏窗口", "退出叠号", "叠号 · AI 助手账号切换器"),
     };
     let items = app.state::<TrayItems>();
@@ -3581,6 +3582,28 @@ async fn download_and_install_update(
 }
 
 #[tauri::command]
+async fn export_profile_backup(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<Option<profile_backup::ProfileBackupResult>, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman utama yang bisa mencadangkan profil.".to_string());
+  }
+  profile_backup::export_profile_backup(&app, &webview).await
+}
+
+#[tauri::command]
+async fn restore_profile_backup(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<Option<profile_backup::ProfileBackupResult>, String> {
+  if webview.label() != "manager" {
+    return Err("Hanya halaman utama yang bisa memulihkan profil.".to_string());
+  }
+  profile_backup::restore_profile_backup(&app, &webview).await
+}
+
+#[tauri::command]
 async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
   updater::open_external_url(&app, &url).await
 }
@@ -3835,6 +3858,7 @@ pub fn run() {
   builder
     .setup(|app| {
       let app_data_dir = app.path().app_data_dir()?;
+      profile_backup::apply_pending_restore(&app_data_dir);
       let cleanup_dir = app_data_dir.clone();
       #[cfg(desktop)]
       let win_state_path = desktop_window_state_path(&app_data_dir);
@@ -4421,6 +4445,8 @@ pub fn run() {
       reset_site_adapter_overrides,
       check_for_updates,
       download_and_install_update,
+      export_profile_backup,
+      restore_profile_backup,
       get_community_qr,
       get_special_thanks,
       get_sponsors,

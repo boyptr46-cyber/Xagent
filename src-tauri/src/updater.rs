@@ -24,15 +24,6 @@ fn is_allowed_http_loopback(url: &Url) -> bool {
       .is_some_and(|h| h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost"))
 }
 
-fn server_releases_url() -> Option<String> {
-  let clean = RAW_SERVER_URL.trim().trim_end_matches('/');
-  let parsed = Url::parse(clean).ok()?;
-  if parsed.scheme() == "https" || is_allowed_http_loopback(&parsed) {
-    Some(format!("{clean}/v1/releases/latest"))
-  } else {
-    None
-  }
-}
 
 fn server_thanks_url() -> Option<String> {
   let clean = RAW_SERVER_URL.trim().trim_end_matches('/');
@@ -44,16 +35,6 @@ fn server_thanks_url() -> Option<String> {
   }
 }
 
-fn is_allowed_server_host(host: &str) -> bool {
-  let clean = RAW_SERVER_URL.trim();
-  if clean.is_empty() {
-    return false;
-  }
-  Url::parse(clean)
-    .ok()
-    .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case(host)))
-    .unwrap_or(false)
-}
 
 static UPDATE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -216,7 +197,7 @@ fn validate_download_url(raw: &str) -> Result<Url, String> {
     return Err("仅允许通过 HTTPS 下载更新包".to_string());
   }
   let host = parsed.host_str().ok_or_else(|| "更新地址缺少主机名".to_string())?;
-  if !is_allowed_github_host(host) && !is_allowed_server_host(host) {
+  if !is_allowed_github_host(host) {
     return Err(format!("不支持的更新源主机: {host}"));
   }
   Ok(parsed)
@@ -385,7 +366,9 @@ fn manifest_to_update_result(
     has_update,
     release_notes: manifest.notes,
     pub_date: manifest.pub_date,
-    download_url: asset.map(|a| a.url.clone()),
+    download_url: asset.and_then(|a| {
+      validate_download_url(&a.url).ok().map(|_| a.url.clone())
+    }),
     sha256: asset.and_then(|a| extract_sha256_digest(a.sha256.as_deref())),
     filename: asset.and_then(|a| a.filename.clone()),
     size: asset.and_then(|a| a.size),
@@ -396,40 +379,11 @@ fn manifest_to_update_result(
 }
 
 pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, String> {
-  // Mode lokal aman: jangan menghubungi server pengembang/upstream dan
-  // jangan mengganti build lokal aman dengan rilis resmi/Pro.
-  let current_version = app.package_info().version.to_string();
-  return Ok(UpdateCheckResult {
-    current_version: current_version.clone(),
-    latest_version: current_version,
-    has_update: false,
-    release_notes: "Pembaruan otomatis diblokir dalam mode lokal aman. Perbarui hanya dari fork Noah setelah audit.".to_string(),
-    pub_date: None,
-    download_url: None,
-    sha256: None,
-    filename: None,
-    size: None,
-    release_page_url: "https://github.com/boyptr46-cyber/Xagent/releases".to_string(),
-  });
+  // Update hanya dari GitHub Release fork Noah (boyptr46-cyber/Xagent).
+  // Server/relay pengembang upstream tidak pernah dihubungi.
   let current_version = app.package_info().version.to_string();
   let platform_key = crate::platform::current_platform_name();
   let user_agent = format!("multi-agent-account-manager/{current_version}");
-
-  if let Some(srv_url) = server_releases_url() {
-    if let Ok((200..=299, body)) =
-      fetch_text_with_status(app, &srv_url, &user_agent, Some("application/json")).await
-    {
-      if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-        let manifest_val = val.get("manifest").cloned().unwrap_or(val);
-        if let Ok(manifest) = serde_json::from_value::<LatestManifest>(manifest_val) {
-          if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, manifest)
-          {
-            return Ok(res);
-          }
-        }
-      }
-    }
-  }
 
   if let Ok((200..=299, body)) =
     fetch_text_with_status(app, LATEST_MANIFEST_URL, &user_agent, Some("application/json")).await
@@ -454,7 +408,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       current_version: current_version.clone(),
       latest_version: current_version,
       has_update: false,
-      release_notes: "当前仓库尚未发布任何 GitHub Release 版本。".to_string(),
+      release_notes: "Belum ada rilis pembaruan di fork Noah.".to_string(),
       pub_date: None,
       download_url: None,
       sha256: None,
@@ -911,8 +865,8 @@ pub async fn download_and_install_update(
   app: &AppHandle,
   req: InstallUpdateRequest,
 ) -> Result<InstallUpdateOutcome, String> {
-  let _ = (app, req);
-  return crate::local_only::blocked();
+  // Cadangan profil otomatis sebelum installer update dijalankan.
+  let _ = crate::profile_backup::auto_backup_before_update(app);
   let validated_url = validate_download_url(&req.download_url)?;
   let _guard = UpdateLockGuard::try_acquire()?;
   let current_version = app.package_info().version.to_string();

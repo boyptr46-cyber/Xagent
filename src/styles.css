@@ -17245,3 +17245,13 @@ body.wx-split-dragging {
 .wx-mobile .broadcast-send-actions #modal-broadcast-send-btn {
   width: 100%;
 }
+
+/* Broadcast chat langsung (fork Noah) */
+.broadcast-account-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; margin-top: 8px; }
+.broadcast-account-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border, rgba(127,127,127,.25)); border-radius: 10px; cursor: pointer; }
+.broadcast-account-row input[type="checkbox"] { width: 18px; height: 18px; flex: none; }
+.broadcast-account-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.broadcast-status { font-size: 12px; flex: none; max-width: 45%; overflow-wrap: anywhere; }
+.broadcast-status-sent { color: #1a9e54; }
+.broadcast-status-failed { color: #d64545; }
+.broadcast-status-sending { color: #d98a00; }

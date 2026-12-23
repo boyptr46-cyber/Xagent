@@ -19,7 +19,7 @@ function loadLanguage(): AppLanguage {
 
 let language = loadLanguage();
 document.documentElement.lang = language;
-document.title = language === "zh-CN" ? "叠号" : "Diehao · Pengelola Akun AI";
+document.title = language === "zh-CN" ? "Xtenzu" : "Xtenzu · Pengelola Akun AI";
 
 export function getLanguage(): AppLanguage {
   return language;
@@ -28,7 +28,7 @@ export function getLanguage(): AppLanguage {
 export function setLanguage(next: AppLanguage): void {
   language = next;
   document.documentElement.lang = next;
-  document.title = next === "zh-CN" ? "叠号" : "Diehao · Pengelola Akun AI";
+  document.title = next === "zh-CN" ? "Xtenzu" : "Xtenzu · Pengelola Akun AI";
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
   } catch {
