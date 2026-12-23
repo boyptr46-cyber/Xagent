@@ -1912,10 +1912,9 @@ impl SessionManager {
             s.notify_only_when_background,
           )
         };
-        if !notify_enabled {
-          tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-          continue;
-        }
+        // Xtenzu: watcher tetap jalan agar chat masuk webview terdeteksi
+        // untuk tanda belum dibuka; hanya eval lokal, tanpa trafik baru.
+        let _ = notify_enabled;
 
         let win_focused = mgr.main_window_focused.load(Ordering::SeqCst);
         let targets: Vec<(AccountKey, String, String, String)> = {
@@ -2132,16 +2131,14 @@ impl SessionManager {
       )
     };
 
-    if !show_popup && !play_sound {
-      return;
-    }
-    if only_when_background
+    // Xtenzu: event selalu dikirim ke UI supaya tanda belum dibuka dan
+    // pop-up di dalam aplikasi tetap jalan walau pop-up sistem/suara mati.
+    let suppress_popup_sound = only_when_background
       && cfg!(desktop)
       && self.main_window_focused.load(Ordering::SeqCst)
-      && is_same_chat
-    {
-      return;
-    }
+      && is_same_chat;
+    let show_popup = show_popup && !suppress_popup_sound;
+    let play_sound = play_sound && !suppress_popup_sound;
 
     #[cfg(desktop)]
     let window_focused = self.main_window_focused.load(Ordering::SeqCst);

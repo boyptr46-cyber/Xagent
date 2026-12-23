@@ -17255,3 +17255,12 @@ body.wx-split-dragging {
 .broadcast-status-sent { color: #1a9e54; }
 .broadcast-status-failed { color: #d64545; }
 .broadcast-status-sending { color: #d98a00; }
+
+/* Xtenzu v5: Chat Masuk + Kamera/Galeri */
+.inbox-row { cursor: default; }
+.inbox-unread-label { color: #d64545; font-weight: 700; }
+.camera-gallery-btn { width: auto; padding: 0 10px; font-size: 13px; font-weight: 600; }
+.camera-capture-overlay { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,.65); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.camera-capture-card { background: var(--surface, #fff); color: var(--text, #111); border-radius: 16px; padding: 16px; max-width: 560px; width: 100%; }
+.camera-capture-title { font-weight: 700; margin-bottom: 10px; }
+.camera-capture-video { width: 100%; max-height: 60vh; border-radius: 12px; background: #000; margin-bottom: 12px; }

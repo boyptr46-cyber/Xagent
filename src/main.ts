@@ -405,7 +405,7 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
-type SettingsTab = "general" | "appearance" | "automation" | "broadcast" | "notifications" | "integrations" | "network";
+type SettingsTab = "general" | "appearance" | "automation" | "broadcast" | "inbox" | "notifications" | "integrations" | "network";
 
 const BROADCAST_PROMPT_STORAGE_KEY = "diehao_broadcast_prompt";
 const BROADCAST_CHANNEL_STORAGE_KEY = "diehao_broadcast_channel";
@@ -6013,6 +6013,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
           ${extTabsHtml}
           <button class="lg-topbar-chip" data-open-broadcast-settings title="Broadcast chat langsung ke akun terpilih" type="button">Broadcast</button>
+          <button class="lg-topbar-chip" data-open-inbox-settings title="Lihat chat masuk per akun" type="button">Chat Masuk${totalUnreadCount() > 0 ? ` (${totalUnreadCount() > 99 ? "99+" : totalUnreadCount()})` : ""}</button>
           <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
           ${renderSponsorsTopbarChip()}
           ${renderWelfareTopbarChip()}
@@ -10681,6 +10682,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { id: "appearance", label: t("外观") },
       { id: "automation", label: t("智能与保活") },
       { id: "broadcast" as const, label: "Broadcast" },
+      { id: "inbox" as const, label: totalUnreadCount() > 0 ? `Chat Masuk (${totalUnreadCount() > 99 ? "99+" : totalUnreadCount()})` : "Chat Masuk" },
       { id: "notifications", label: t("消息提醒") },
       ...(!isMobile ? [{ id: "integrations" as const, label: t("扩展与通道") }] : []),
       { id: "network" as const, label: t("网络与诊断") },
@@ -11328,6 +11330,70 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       
     `;
 
+    const inboxRows = (() => {
+      type InboxRow = { key: string; name: string; preview: string; timeMs: number; unread: number; openAttr: string };
+      const rows: InboxRow[] = [];
+      for (const chat of state.cueDirectChats ?? []) {
+        const pid = chat.providerId ?? "cue";
+        const incoming = [...chat.messages].reverse().find((m) => m.role !== "user");
+        if (!incoming) continue;
+        const acc = state.accounts.find((a) => a.providerId === pid && a.uuid === chat.accountUuid);
+        const ext = getDirectListExternalAgents(state).find((e) => e.id === chat.accountUuid);
+        const name = acc ? localizeAccountAlias(acc.alias) : ext ? ext.name : chat.accountUuid;
+        rows.push({
+          key: unreadKeyForAccount(pid, chat.accountUuid),
+          name,
+          preview: incoming.content.trim() || (incoming.media && incoming.media.length > 0 ? "[Gambar/lampiran]" : "Chat masuk"),
+          timeMs: incoming.createdAtMs,
+          unread: getUnreadCount(unreadKeyForAccount(pid, chat.accountUuid)),
+          openAttr: `data-inbox-open-account="${escapeHtml(pid)}:${escapeHtml(chat.accountUuid)}"`,
+        });
+      }
+      for (const g of state.groupChats) {
+        const incoming = [...g.messages].reverse().find((m) => m.role !== "user");
+        if (!incoming) continue;
+        rows.push({
+          key: unreadKeyForGroup(g.id),
+          name: g.name,
+          preview: incoming.content.trim() || "[Gambar/lampiran]",
+          timeMs: incoming.createdAtMs,
+          unread: getUnreadCount(unreadKeyForGroup(g.id)),
+          openAttr: `data-inbox-open-group="${escapeHtml(g.id)}"`,
+        });
+      }
+      rows.sort((a, b) => (b.unread > 0 ? 1 : 0) - (a.unread > 0 ? 1 : 0) || b.timeMs - a.timeMs);
+      return rows;
+    })();
+    const inboxTabHtml = `
+      <div class="appearance-section">
+        <div class="appearance-row-head">
+          <div>
+            <div class="appearance-title">Chat Masuk</div>
+            <div class="appearance-sub">Chat masuk terakhir tiap akun. Yang belum dibuka ada tandanya dan hilang setelah chat dibuka. Tekan Buka untuk masuk ke chat itu.</div>
+          </div>
+        </div>
+        <div class="broadcast-account-list">
+          ${
+            inboxRows.length === 0
+              ? `<div class="appearance-sub">Belum ada chat masuk.</div>`
+              : inboxRows
+                  .map(
+                    (r) => `<div class="broadcast-account-row inbox-row">
+                      <span class="broadcast-account-main">
+                        <span class="broadcast-account-name">${escapeHtml(r.name)} ${r.unread > 0 ? renderUnreadBadgeHtml(r.unread) : ""}</span>
+                        <span class="broadcast-account-sub">${escapeHtml(r.preview.slice(0, 120))}</span>
+                      </span>
+                      <span class="broadcast-status ${r.unread > 0 ? "inbox-unread-label" : "broadcast-status-sent"}">${r.unread > 0 ? `Belum dibuka (${r.unread > 99 ? "99+" : r.unread})` : "Sudah dibuka"}</span>
+                      <button class="btn" type="button" ${r.openAttr}>Buka</button>
+                    </div>`
+                  )
+                  .join("")
+          }
+        </div>
+        <div class="appearance-sub" style="margin-top:8px;">Catatan: chat masuk terdeteksi dari balasan akun chat langsung dan grup. Akun web yang sedang tidak terbuka mungkin baru terdeteksi setelah halamannya aktif lagi.</div>
+      </div>
+    `;
+
     const tabBodyHtml =
       activeTab === "appearance"
         ? appearanceTabHtml
@@ -11335,6 +11401,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ? automationTabHtml
         : activeTab === "broadcast"
         ? broadcastTabHtml
+        : activeTab === "inbox"
+        ? inboxTabHtml
         : activeTab === "notifications"
         ? notificationsTabHtml
         : activeTab === "integrations" && !isMobile
@@ -14992,6 +15060,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-val">${state.accounts.filter((a) => BROADCAST_PROTOCOL_PROVIDERS.includes(a.providerId) && a.authState === "authenticated").length}</span>
             <span class="me-cell-arrow">›</span>
           </button>
+          <button class="me-cell" type="button" data-open-inbox-settings>
+            <span class="me-cell-icon">${ICON_CHAT_BUBBLE}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">Chat Masuk</span>
+              <span class="me-cell-sub">Lihat chat masuk per akun, belum dan sudah dibuka</span>
+            </span>
+            ${totalUnreadCount() > 0 ? `<span class="me-cell-val">${totalUnreadCount() > 99 ? "99+" : totalUnreadCount()}</span>` : ""}
+            <span class="me-cell-arrow">›</span>
+          </button>
           ${
             supportsPool
               ? `
@@ -15797,9 +15874,13 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${renderHistory(page)}${msgsHtml}</div>
       <div class="group-composer cue-direct-composer">
         <input id="direct-file-input" type="file" multiple hidden />
+        <input id="direct-camera-input" type="file" accept="image/*" capture="environment" hidden />
+        <input id="direct-gallery-input" type="file" accept="image/*" multiple hidden />
         <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
         <div class="group-input-row">
           <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
+          <button id="direct-camera-btn" class="btn direct-attach-btn camera-gallery-btn" type="button" title="Ambil foto dengan kamera lalu kirim" ${cueDirectSending ? "disabled" : ""}>Kamera</button>
+          <button id="direct-gallery-btn" class="btn direct-attach-btn camera-gallery-btn" type="button" title="Kirim gambar dari galeri/file" ${cueDirectSending ? "disabled" : ""}>Galeri</button>
           <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("管理 / 插入 Prompt 模板（输入 / 也可呼出）")}">${ICON_TEMPLATE}</button>
           <button id="direct-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
           ${!isMobile ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="direct" type="button" title="${tHtml("让当前 AI 生成可导入创意工作台的工作流")}">✨</button>` : ""}
@@ -22915,6 +22996,55 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       void openSettingsModal("broadcast");
     });
   });
+  document.querySelectorAll<HTMLElement>("[data-open-inbox-settings]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      void openSettingsModal("inbox");
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-inbox-open-account]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const raw = btn.dataset.inboxOpenAccount ?? "";
+      const sep = raw.indexOf(":");
+      if (sep <= 0) return;
+      const pid = raw.slice(0, sep) as ProviderId;
+      const uuid = raw.slice(sep + 1);
+      clearUnreadForTarget(unreadKeyForAccount(pid, uuid));
+      await setModal({ kind: "none" });
+      viewMode = "provider";
+      directTopicsOpen = false;
+      if (!isMobilePlatform(state.platform)) {
+        changeDesktopTab("chats");
+        syncDesktopOverlayActive();
+      }
+      const ok = await callCommand("switch_account", { providerId: pid, uuid });
+      if (ok && isMobilePlatform(state.platform) && snapshot) {
+        const refreshed = snapshot.accounts.find((a) => a.providerId === pid && a.uuid === uuid);
+        const ext = findDirectExternalAgentById(snapshot, uuid);
+        if (usesNativeDirectStage(refreshed) || ext) {
+          await setModal({ kind: "cue-auth", providerId: pid, uuid });
+        }
+      }
+      rerenderPreservingScroll();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-inbox-open-group]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const gid = btn.dataset.inboxOpenGroup;
+      if (!gid) return;
+      clearUnreadForTarget(unreadKeyForGroup(gid));
+      await setModal({ kind: "none" });
+      viewMode = "groups";
+      if (isMobilePlatform(state.platform)) {
+        mobileTab = "messages";
+        mobileGroupListOpen = false;
+      } else {
+        changeDesktopTab("chats");
+      }
+      forceChatScrollBottomKeys.add(`group:${gid}`);
+      await callCommand("select_group_chat", { groupId: gid });
+      rerenderPreservingScroll();
+    });
+  });
 
   document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -25334,6 +25464,66 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       void pickDesktopComposerFiles(directAttachedFiles, activeDraftKey, "#direct-file-input", (msg) => {
         cueStageError = msg;
       });
+    });
+    document.querySelector("#direct-gallery-btn")?.addEventListener("click", () => {
+      document.querySelector<HTMLInputElement>("#direct-gallery-input")?.click();
+    });
+    document.querySelector<HTMLInputElement>("#direct-gallery-input")?.addEventListener("change", (ev) => {
+      const input = ev.currentTarget as HTMLInputElement;
+      const picked = Array.from(input.files ?? []);
+      input.value = "";
+      if (picked.length > 0) void appendDirectFiles(picked);
+    });
+    document.querySelector<HTMLInputElement>("#direct-camera-input")?.addEventListener("change", (ev) => {
+      const input = ev.currentTarget as HTMLInputElement;
+      const picked = Array.from(input.files ?? []);
+      input.value = "";
+      if (picked.length > 0) void appendDirectFiles(picked);
+    });
+    document.querySelector("#direct-camera-btn")?.addEventListener("click", async () => {
+      if (isMobilePlatform(state.platform)) {
+        document.querySelector<HTMLInputElement>("#direct-camera-input")?.click();
+        return;
+      }
+      // Windows/desktop: webcam sederhana, izin hanya diminta saat tombol ditekan.
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        const overlay = document.createElement("div");
+        overlay.className = "camera-capture-overlay";
+        overlay.innerHTML = `
+          <div class="camera-capture-card">
+            <div class="camera-capture-title">Kamera</div>
+            <video class="camera-capture-video" autoplay playsinline muted></video>
+            <div class="broadcast-send-actions" style="justify-content:center;">
+              <button class="btn primary" type="button" data-camera-shot>Ambil Foto</button>
+              <button class="btn" type="button" data-camera-cancel>Batal</button>
+            </div>
+          </div>`;
+        document.body.appendChild(overlay);
+        const video = overlay.querySelector<HTMLVideoElement>("video");
+        if (video) video.srcObject = stream;
+        const close = () => {
+          stream.getTracks().forEach((tr) => tr.stop());
+          overlay.remove();
+        };
+        overlay.querySelector("[data-camera-cancel]")?.addEventListener("click", close);
+        overlay.querySelector("[data-camera-shot]")?.addEventListener("click", () => {
+          if (!video || video.videoWidth === 0) { close(); return; }
+          const canvas = document.createElement("canvas");
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          canvas.getContext("2d")?.drawImage(video, 0, 0);
+          close();
+          canvas.toBlob((blob) => {
+            if (!blob) return;
+            const file = new File([blob], `foto-${Date.now()}.jpg`, { type: "image/jpeg" });
+            void appendDirectFiles([file]);
+          }, "image/jpeg", 0.9);
+        });
+      } catch {
+        cueStageError = "Kamera tidak bisa dibuka. Izinkan kamera, atau pakai tombol Galeri untuk kirim gambar dari file.";
+        rerenderPreservingScroll();
+      }
     });
     document.querySelector<HTMLInputElement>("#direct-file-input")?.addEventListener("change", (ev) => {
       const input = ev.currentTarget as HTMLInputElement;
@@ -31000,6 +31190,9 @@ async function bootstrap(): Promise<void> {
     }
     if (p.kind !== "test" && p.onlyWhenBackground && isFocused && (viewingSameGroup || viewingSameDirect || viewingInFocusedExtPane)) {
       return;
+    }
+    if (p.kind !== "test" && !viewingSameGroup && !viewingSameDirect && !viewingInFocusedExtPane) {
+      showInlineNotice(`Chat masuk: ${p.title}${p.body ? ` — ${p.body.slice(0, 120)}` : ""}`);
     }
     if (p.playSound) {
       playReplyNotificationSound(p.kind === "test");
