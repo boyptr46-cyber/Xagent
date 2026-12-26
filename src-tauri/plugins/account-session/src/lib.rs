@@ -77,6 +77,12 @@ pub enum MobileSessionEvent {
     reason: String,
   },
   #[serde(rename_all = "camelCase")]
+  PageLoadFailed {
+    switch_seq: u64,
+    view_instance_id: u64,
+    reason: String,
+  },
+  #[serde(rename_all = "camelCase")]
   ActivityClosed {
     switch_seq: u64,
     view_instance_id: u64,

@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -28,6 +29,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -81,6 +83,10 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
     private lateinit var loadingView: ProgressBar
+    private lateinit var loadErrorRoot: LinearLayout
+    private lateinit var loadErrorText: TextView
+    private lateinit var loadRetryBtn: Button
+    private lateinit var loadBackBtn: Button
     private lateinit var popupOverlayRoot: LinearLayout
     private lateinit var popupDomainLabel: TextView
     private lateinit var popupWebContainer: FrameLayout
@@ -105,6 +111,9 @@ class AccountWebActivity : AppCompatActivity() {
     private var pendingWebPermissionAllowedResources: Array<String>? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var identityProbeRunnable: Runnable? = null
+    private var mainLoadTimeoutRunnable: Runnable? = null
+    private var mainLoadTimeoutGeneration: Long = 0L
+    private var mainLoadErrorShown: Boolean = false
     private var probeAwaitingConfirm: Boolean = false
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
@@ -180,6 +189,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val MAIN_LOAD_TIMEOUT_MS = 30_000L
         private var proxyOwner: java.lang.ref.WeakReference<AccountWebActivity>? = null
 
         private const val QUOTA_HOOK_INIT_SCRIPT = """
@@ -1392,8 +1402,14 @@ class AccountWebActivity : AppCompatActivity() {
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
+                    val spec = currentSpec
+                    if (popupWebView == null && spec != null && !mainInputEnabled) {
+                        hideMainLoadError()
+                        loadingView.visibility = View.VISIBLE
+                        scheduleMainLoadTimeout(spec, target)
+                    }
                     if (target.url.isNullOrBlank()) {
-                        currentSpec?.let { target.loadUrl(it.entryUrl) }
+                        spec?.let { target.loadUrl(it.entryUrl) }
                     } else {
                         target.reload()
                     }
@@ -1428,8 +1444,52 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
 
-        contentFrame.addView(loadingView)
+        loadErrorRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            setBackgroundColor(rootBg)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        loadErrorText = TextView(this).apply {
+            text = "Halaman tidak bisa dimuat. Periksa koneksi atau proxy, lalu coba lagi."
+            setTextColor(primaryTextColor)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        loadRetryBtn = Button(this).apply {
+            text = "Coba Lagi"
+            isAllCaps = false
+            setOnClickListener { retryMainLoad() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(20) }
+        }
+        loadBackBtn = Button(this).apply {
+            text = "Kembali"
+            isAllCaps = false
+            setOnClickListener { returnToAccountList() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+        loadErrorRoot.addView(loadErrorText)
+        loadErrorRoot.addView(loadRetryBtn)
+        loadErrorRoot.addView(loadBackBtn)
+
         contentFrame.addView(mainWebContainer)
+        contentFrame.addView(loadingView)
+        contentFrame.addView(loadErrorRoot)
         column.addView(topBar)
         column.addView(contentFrame)
 
@@ -1640,6 +1700,8 @@ class AccountWebActivity : AppCompatActivity() {
         downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
         headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        mainLoadErrorShown = false
+        hideMainLoadError()
         loadingView.visibility = View.VISIBLE
 
         val cached = if (hasMultiProfile) RecentAccountPages.take(this, spec) else null
@@ -1686,6 +1748,9 @@ class AccountWebActivity : AppCompatActivity() {
                     if (view !== mainWebView || currentSpec !== spec) return
                     mainLoadFailed = false
                     committedAuthority = null
+                    if (!mainInputEnabled && !mainLoadErrorShown) {
+                        scheduleMainLoadTimeout(spec, view)
+                    }
                     spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
                         view.evaluateJavascript(tzScript, null)
                     }
@@ -1695,11 +1760,32 @@ class AccountWebActivity : AppCompatActivity() {
                     if (view === mainWebView && currentSpec === spec && request.isForMainFrame) {
                         mainLoadFailed = true
                         committedAuthority = null
+                        // ERR_ABORTED is routine for redirects/stopLoading; the
+                        // replacement navigation (or the timeout) decides the outcome.
+                        if (!mainInputEnabled && error.errorCode != -3) {
+                            showMainLoadError(spec, view)
+                        }
+                    }
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView,
+                    handler: SslErrorHandler,
+                    error: SslError,
+                ) {
+                    handler.cancel()
+                    if (view === mainWebView && currentSpec === spec && !mainInputEnabled) {
+                        mainLoadFailed = true
+                        committedAuthority = null
+                        showMainLoadError(spec, view)
                     }
                 }
 
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
                     if (view === mainWebView && currentSpec === spec && request.isForMainFrame) {
+                        // 4xx/5xx pages can still render (e.g. a challenge page),
+                        // so do not kill the load here. If no page ever commits,
+                        // the loading timeout surfaces the error UI.
                         mainLoadFailed = true
                         committedAuthority = null
                     }
@@ -1873,6 +1959,7 @@ class AccountWebActivity : AppCompatActivity() {
                 ),
             )
             val restoredUrl = cached?.url
+            scheduleMainLoadTimeout(spec, created)
             val startNavigation = {
                 applyAndroidProxyIfNeeded(spec) {
                     if (isDestroyed || isFinishing || !ownsMainView(created, spec)) return@applyAndroidProxyIfNeeded
@@ -1978,6 +2065,66 @@ class AccountWebActivity : AppCompatActivity() {
         try {
             ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun scheduleMainLoadTimeout(spec: AndroidAccountSessionSpec, view: WebView) {
+        cancelMainLoadTimeout()
+        val generation = ++mainLoadTimeoutGeneration
+        val task = Runnable {
+            if (generation != mainLoadTimeoutGeneration) return@Runnable
+            mainLoadTimeoutRunnable = null
+            if (!mainInputEnabled && ownsMainView(view, spec)) {
+                showMainLoadError(spec, view)
+            }
+        }
+        mainLoadTimeoutRunnable = task
+        uiHandler.postDelayed(task, MAIN_LOAD_TIMEOUT_MS)
+    }
+
+    private fun cancelMainLoadTimeout() {
+        mainLoadTimeoutGeneration++
+        mainLoadTimeoutRunnable?.let { uiHandler.removeCallbacks(it) }
+        mainLoadTimeoutRunnable = null
+    }
+
+    private fun hideMainLoadError() {
+        if (::loadErrorRoot.isInitialized) {
+            loadErrorRoot.visibility = View.GONE
+        }
+    }
+
+    private fun showMainLoadError(spec: AndroidAccountSessionSpec, view: WebView) {
+        if (!ownsMainView(view, spec) || mainInputEnabled || mainLoadErrorShown) return
+        mainLoadErrorShown = true
+        cancelMainLoadTimeout()
+        runCatching { view.stopLoading() }
+        loadingView.visibility = View.GONE
+        view.visibility = View.INVISIBLE
+        view.isFocusable = false
+        view.isFocusableInTouchMode = false
+        headerTitleView.text = "Halaman tidak bisa dimuat"
+        loadErrorText.text = "Halaman tidak bisa dimuat. Periksa koneksi atau proxy, lalu coba lagi."
+        loadErrorRoot.visibility = View.VISIBLE
+        AccountSessionCoordinator.emitPageLoadFailed(
+            spec.switchSeq,
+            spec.viewInstanceId,
+            "Halaman tidak bisa dimuat. Periksa koneksi atau proxy, lalu coba lagi.",
+        )
+    }
+
+    private fun retryMainLoad() {
+        val spec = currentSpec ?: return
+        val view = mainWebView ?: return
+        if (!ownsMainView(view, spec)) return
+        mainLoadErrorShown = false
+        hideMainLoadError()
+        loadingView.visibility = View.VISIBLE
+        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        scheduleMainLoadTimeout(spec, view)
+        applyAndroidProxyIfNeeded(spec) {
+            if (isDestroyed || isFinishing || !ownsMainView(view, spec)) return@applyAndroidProxyIfNeeded
+            view.loadUrl(spec.entryUrl)
         }
     }
 
@@ -2126,6 +2273,9 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
         val wv = mainWebView ?: return
+        cancelMainLoadTimeout()
+        mainLoadErrorShown = false
+        hideMainLoadError()
         headerTitleView.text = AccountSessionLanguage.localizeTitle(title)
         loadingView.visibility = View.GONE
         wv.visibility = View.VISIBLE
@@ -2304,6 +2454,9 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     private fun releaseSessionViews(keepPage: Boolean = false) {
+        cancelMainLoadTimeout()
+        mainLoadErrorShown = false
+        if (::loadErrorRoot.isInitialized) hideMainLoadError()
         val spec = currentSpec
         val view = mainWebView
         snapshotLegacyVaultIfNeeded(spec, view?.url)

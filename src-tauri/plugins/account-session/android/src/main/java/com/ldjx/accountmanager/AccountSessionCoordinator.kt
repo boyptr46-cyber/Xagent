@@ -303,6 +303,23 @@ object AccountSessionCoordinator {
         ch.send(obj)
     }
 
+    fun emitPageLoadFailed(switchSeq: Long, viewInstanceId: Long, reason: String) {
+        // Keep activeSpec alive: the error screen offers Coba Lagi in the
+        // same session, unlike emitSessionFailed which ends the session.
+        val ch = synchronized(lock) {
+            if (!isCurrent(switchSeq, viewInstanceId)) return
+            eventChannel
+        } ?: return
+
+        val obj = JSObject().apply {
+            put("kind", "pageLoadFailed")
+            put("switchSeq", switchSeq)
+            put("viewInstanceId", viewInstanceId)
+            put("reason", reason)
+        }
+        ch.send(obj)
+    }
+
     fun emitActivityClosed(switchSeq: Long, viewInstanceId: Long) {
         val ch = synchronized(lock) {
             if (activeSpec?.switchSeq == switchSeq && activeSpec?.viewInstanceId == viewInstanceId) {

@@ -3900,6 +3900,31 @@ impl SessionManager {
         };
         self.emit_snapshot(app, &snap);
       }
+      MobileSessionEvent::PageLoadFailed {
+        switch_seq,
+        view_instance_id,
+        reason,
+      } => {
+        // The Android error screen keeps the session alive for Coba Lagi;
+        // only surface the notice, do not clear the active slot.
+        let snap = {
+          let mut locked = self.inner.lock().await;
+          if self.current_seq.load(Ordering::SeqCst) != switch_seq {
+            return;
+          }
+          let matches = locked
+            .active_slot
+            .as_ref()
+            .map(|s| s.switch_seq == switch_seq && s.view_instance_id == view_instance_id)
+            .unwrap_or(false);
+          if !matches {
+            return;
+          }
+          locked.notice = Some(reason);
+          Self::snapshot_from_locked(&locked)
+        };
+        self.emit_snapshot(app, &snap);
+      }
       MobileSessionEvent::ActivityClosed {
         switch_seq,
         view_instance_id,
