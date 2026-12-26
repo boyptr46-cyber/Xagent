@@ -114,6 +114,8 @@ class AccountWebActivity : AppCompatActivity() {
     private var mainLoadTimeoutRunnable: Runnable? = null
     private var mainLoadTimeoutGeneration: Long = 0L
     private var mainLoadErrorShown: Boolean = false
+    private var museBrowserConnectFirstSeenMs: Long = 0L
+    private var museBrowserConnectLastReloadMs: Long = 0L
     private var probeAwaitingConfirm: Boolean = false
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
@@ -515,7 +517,15 @@ class AccountWebActivity : AppCompatActivity() {
                           } catch (_) {}
                           const ct = (res.headers && res.headers.get('content-type')) || '';
                           const contentLen = parseInt((res.headers && res.headers.get('content-length')) || '0', 10) || 0;
-                          const skipBodyClone = !reqPath || isUploadReq || res.bodyUsed || contentLen > 1048576 || UPLOAD_PATH_RE.test(reqPath);
+                          // Muse's live browser/chat connections can be long-lived
+                          // fetch streams. Cloning (teeing) those responses for
+                          // quota inspection can back-pressure the viewer and
+                          // leave it on chromewebdata / "Menghubungkan ke
+                          // browser". Only inspect account/quota-shaped paths.
+                          const isMuseHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai');
+                          const QUOTA_PATH_RE = /(?:subscription|billing|quota|usage|account|profile|credits?|plan|entitlement|whoami|\/me(?:\/|$)|user)/i;
+                          const skipMuseNonQuota = isMuseHost && !QUOTA_PATH_RE.test(reqPath);
+                          const skipBodyClone = !reqPath || skipMuseNonQuota || isUploadReq || res.bodyUsed || contentLen > 1048576 || UPLOAD_PATH_RE.test(reqPath);
                           if (!skipBodyClone && !ct.includes('event-stream') && !ct.includes('ndjson') && !ct.includes('stream') && (ct.includes('json') || ct.includes('text'))) {
                             res.clone().text().then(inspectText).catch(() => {});
                           }
@@ -1701,6 +1711,8 @@ class AccountWebActivity : AppCompatActivity() {
         downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
         headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
         mainLoadErrorShown = false
+        museBrowserConnectFirstSeenMs = 0L
+        museBrowserConnectLastReloadMs = 0L
         hideMainLoadError()
         loadingView.visibility = View.VISIBLE
 
@@ -1976,8 +1988,21 @@ class AccountWebActivity : AppCompatActivity() {
                         spec.desktopBridgeScript?.takeIf { it.isNotBlank() }?.let { bridgeJs ->
                             created.evaluateJavascript(bridgeJs, null)
                         }
-                        committedAuthority = Uri.parse(restoredUrl).encodedAuthority
-                        AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
+                        if (spec.providerId == "muse") {
+                            // A parked Muse page was onPause()d; its live
+                            // browser/chat connections are stale even though
+                            // the DOM still renders. Reload the same URL so
+                            // the viewer reconnects instead of spinning on
+                            // chromewebdata. The native load timeout above
+                            // still guards this navigation, and the profile
+                            // (cookies/session) is unchanged.
+                            museBrowserConnectFirstSeenMs = 0L
+                            museBrowserConnectLastReloadMs = 0L
+                            created.loadUrl(restoredUrl)
+                        } else {
+                            committedAuthority = Uri.parse(restoredUrl).encodedAuthority
+                            AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
+                        }
                     }
                 }
             }
@@ -2319,6 +2344,37 @@ class AccountWebActivity : AppCompatActivity() {
                 if (!AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
                     stopIdentityProbeLoop()
                     return
+                }
+                if (spec.providerId == "muse" && mainInputEnabled) {
+                    // The spinner in Noah's screenshot belongs to Muse's
+                    // in-page live-browser viewer (chromewebdata tab), not
+                    // to the native page load: the Muse page already
+                    // committed and revealed, which cancels the native
+                    // 30s load timeout. If that viewer stays on
+                    // "Menghubungkan ke browser" for 30s, reload once so
+                    // it re-establishes its connection. At most one reload
+                    // every two minutes, so a dead server cannot loop it.
+                    mainWebView?.evaluateJavascript(
+                        "(() => { const t = document.body ? document.body.innerText : ''; return t.includes('chromewebdata') && t.includes('Menghubungkan ke browser'); })()",
+                    ) { raw ->
+                        if (identityProbeRunnable !== this ||
+                            !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)
+                        ) return@evaluateJavascript
+                        if (raw == "true") {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (museBrowserConnectFirstSeenMs == 0L) {
+                                museBrowserConnectFirstSeenMs = now
+                            } else if (now - museBrowserConnectFirstSeenMs >= MAIN_LOAD_TIMEOUT_MS &&
+                                now - museBrowserConnectLastReloadMs >= 120_000L
+                            ) {
+                                museBrowserConnectLastReloadMs = now
+                                museBrowserConnectFirstSeenMs = 0L
+                                mainWebView?.reload()
+                            }
+                        } else {
+                            museBrowserConnectFirstSeenMs = 0L
+                        }
+                    }
                 }
                 val popup = popupWebView
                 popup?.evaluateJavascript(probeScript) { raw ->
