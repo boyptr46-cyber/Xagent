@@ -245,8 +245,11 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
   window.__maamTimezoneOverride = TZ;
 
   const nativeResolvedOptions = NativeDTF.prototype.resolvedOptions;
-  const nativeFormat = NativeDTF.prototype.format;
-  const nativeFormatToParts = NativeDTF.prototype.formatToParts;
+  // JANGAN akses NativeDTF.prototype.format/formatToParts: di Chromium
+  // modern keduanya getter yang melempar TypeError saat dibaca dari
+  // prototype, dan error itu membunuh seluruh script override sebelum
+  // jalan (penyebab zona halaman tetap Asia/Jakarta di v0.9.17/18).
+  // Panggil lewat instance formatter saja.
   const nativeValueOf = NativeDate.prototype.valueOf;
   const nativeGetUTCFullYear = NativeDate.prototype.getUTCFullYear;
   const nativeGetUTCMonth = NativeDate.prototype.getUTCMonth;
@@ -279,7 +282,7 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
 
   const getOffsetMinutes = (ms) => {{
     if (!Number.isFinite(ms)) return 0;
-    const parts = nativeFormatToParts.call(partsFmt, new NativeDate(ms));
+    const parts = partsFmt.formatToParts( new NativeDate(ms));
     let y = 1970, mo = 1, d = 1, h = 0, mi = 0, s = 0;
     for (let i = 0; i < parts.length; i++) {{
       const p = parts[i];
@@ -344,7 +347,7 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
     let tzLabel = TZ;
     if (longNameFmt) {{
       try {{
-        const ps = nativeFormatToParts.call(longNameFmt, new NativeDate(ms));
+        const ps = longNameFmt.formatToParts( new NativeDate(ms));
         const tn = ps.find((x) => x.type === 'timeZoneName');
         if (tn && tn.value) tzLabel = tn.value;
       }} catch (_) {{}}
@@ -478,7 +481,6 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
       return _origResolved.call(this);
     }};
   }}
-  void nativeFormat;
 }})();"#
   )
 }

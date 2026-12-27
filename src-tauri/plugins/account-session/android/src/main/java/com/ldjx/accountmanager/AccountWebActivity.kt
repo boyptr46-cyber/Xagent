@@ -2001,6 +2001,12 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
+                    // Ulangi injeksi zona di akhir muat: document-start
+                    // adalah jalur utama, ini jaring pengaman bila fitur
+                    // document-start tidak tersedia di WebView perangkat.
+                    spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
+                        view.evaluateJavascript(tzScript, null)
+                    }
                     view.evaluateJavascript(BLOB_DOWNLOAD_INIT_SCRIPT, null)
                     if (spec.providerId == "muse" || spec.providerId == "hark" ||
                         spec.providerId == "cue"
@@ -2795,15 +2801,22 @@ class AccountWebActivity : AppCompatActivity() {
                     WebViewCompat.addDocumentStartJavaScript(wv, BLOB_DOWNLOAD_INIT_SCRIPT, setOf("*"))
                 }
             }
-            spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    runCatching {
-                        WebViewCompat.addDocumentStartJavaScript(
-                            wv,
-                            tzScript,
-                            setOf("*"),
-                        )
-                    }
+        }
+        // Daftarkan script zona sebagai document-start pada SETIAP
+        // configure, bukan hanya pembuatan pertama: WebView cache yang
+        // dipakai ulang (applyInitialSettings=false) tetap harus
+        // menerima zona proxy terbaru sebelum script halaman jalan pada
+        // navigasi berikutnya. Script-nya sendiri berpenjaga
+        // __maamTimezoneOverride sehingga pendaftaran ganda tidak
+        // memasang override dua kali.
+        spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        tzScript,
+                        setOf("*"),
+                    )
                 }
             }
         }
