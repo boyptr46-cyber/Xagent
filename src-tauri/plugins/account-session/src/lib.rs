@@ -25,6 +25,8 @@ pub struct OpenMobileAccountPayload {
   pub entry_url: String,
   pub allowed_hosts: Vec<String>,
   pub proxy_url: Option<String>,
+  #[serde(default)]
+  pub proxy_exit_label: Option<String>,
   pub timezone: Option<String>,
   pub timezone_init_script: Option<String>,
   pub switch_seq: u64,

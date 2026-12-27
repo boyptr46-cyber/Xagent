@@ -11327,7 +11327,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             : ""
         }
       </div>
-      
+
     `;
 
     const inboxRows = (() => {
@@ -11630,15 +11630,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
             }</div>
           ` : ""}
-          <label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
-          <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-          <div class="preset-chips">
-            ${TIMEZONE_PRESETS.map(
-              (p) =>
-                `<button class="preset-chip" data-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(t(p.label))}</button>`
-            ).join("")}
-          </div>
-          <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>
+          <div class="modal-hint">${tHtml("时区自动跟随代理出口 IP（无代理时跟随系统），无需手动选择。")}</div>
           ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse") ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -29328,7 +29320,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         supportsProxy && proxyPoolId ? currentModal.proxyPoolNodeIdDraft.trim() : undefined;
       const proxyUrl =
         supportsProxy && !proxyPoolId ? currentModal.proxyDraft.trim() : undefined;
-      const timezone = currentModal.timezoneDraft.trim();
+      const timezone = ""; // v0.9.17: zona otomatis mengikuti IP keluar proxy
 
       if (currentModal.kind === "add" && currentModal.batchMode) {
         const items = parseBatchCookieItems(

@@ -6355,7 +6355,56 @@ fn format_exit_location(country: &str, city: &str) -> Option<String> {
   }
 }
 
+#[derive(Debug, Clone)]
+pub struct ProxyExitGeo {
+  pub ip: String,
+  pub country: Option<String>,
+  pub city: Option<String>,
+  pub timezone: Option<String>,
+}
+
+impl ProxyExitGeo {
+  pub fn location_label(&self) -> Option<String> {
+    format_exit_location(
+      self.country.as_deref().unwrap_or(""),
+      self.city.as_deref().unwrap_or(""),
+    )
+  }
+}
+
+fn clean_geo_field(raw: Option<&str>) -> Option<String> {
+  raw.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+}
+
+fn timezone_for_country(country: &str) -> Option<&'static str> {
+  Some(match country.trim().to_ascii_uppercase().as_str() {
+    "DE" => "Europe/Berlin", "NL" => "Europe/Amsterdam", "GB" => "Europe/London",
+    "FR" => "Europe/Paris", "ES" => "Europe/Madrid", "IT" => "Europe/Rome",
+    "PL" => "Europe/Warsaw", "SE" => "Europe/Stockholm", "NO" => "Europe/Oslo",
+    "DK" => "Europe/Copenhagen", "FI" => "Europe/Helsinki", "CH" => "Europe/Zurich",
+    "AT" => "Europe/Vienna", "BE" => "Europe/Brussels", "IE" => "Europe/Dublin",
+    "PT" => "Europe/Lisbon", "CZ" => "Europe/Prague", "RO" => "Europe/Bucharest",
+    "GR" => "Europe/Athens", "TR" => "Europe/Istanbul", "UA" => "Europe/Kyiv",
+    "US" => "America/New_York", "CA" => "America/Toronto", "MX" => "America/Mexico_City",
+    "BR" => "America/Sao_Paulo", "AR" => "America/Argentina/Buenos_Aires",
+    "CL" => "America/Santiago", "CO" => "America/Bogota", "PE" => "America/Lima",
+    "JP" => "Asia/Tokyo", "KR" => "Asia/Seoul", "SG" => "Asia/Singapore",
+    "HK" => "Asia/Hong_Kong", "TW" => "Asia/Taipei", "CN" => "Asia/Shanghai",
+    "IN" => "Asia/Kolkata", "ID" => "Asia/Jakarta", "MY" => "Asia/Kuala_Lumpur",
+    "TH" => "Asia/Bangkok", "VN" => "Asia/Ho_Chi_Minh", "PH" => "Asia/Manila",
+    "AU" => "Australia/Sydney", "NZ" => "Pacific/Auckland",
+    "AE" => "Asia/Dubai", "SA" => "Asia/Riyadh", "IL" => "Asia/Jerusalem",
+    "ZA" => "Africa/Johannesburg", "EG" => "Africa/Cairo", "NG" => "Africa/Lagos",
+    _ => return None,
+  })
+}
+
 pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<String>)> {
+  let geo = probe_proxy_exit_geo(raw_proxy).await?;
+  Some((geo.ip.clone(), geo.location_label()))
+}
+
+pub async fn probe_proxy_exit_geo(raw_proxy: &str) -> Option<ProxyExitGeo> {
   let proxy_opt = parse_account_proxy(raw_proxy).ok()?;
   let mut builder = new_reqwest_client_builder()
     .user_agent("curl/8.7.1")
@@ -6369,7 +6418,7 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
   }
   let client = builder.build().ok()?;
 
-  let mut set: tokio::task::JoinSet<Option<(String, Option<String>)>> = tokio::task::JoinSet::new();
+  let mut set: tokio::task::JoinSet<Option<ProxyExitGeo>> = tokio::task::JoinSet::new();
 
   {
     let c = client.clone();
@@ -6380,9 +6429,11 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
       }
       let val = resp.json::<serde_json::Value>().await.ok()?;
       let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      let country = val.get("country").and_then(|v| v.as_str()).unwrap_or("");
-      let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-      Some((ip, format_exit_location(country, city)))
+      let country = clean_geo_field(val.get("country").and_then(|v| v.as_str()));
+      let city = clean_geo_field(val.get("city").and_then(|v| v.as_str()));
+      let timezone = clean_geo_field(val.get("timezone").and_then(|v| v.as_str()))
+        .or_else(|| country.as_deref().and_then(timezone_for_country).map(str::to_string));
+      Some(ProxyExitGeo { ip, country, city, timezone })
     });
   }
 
@@ -6406,7 +6457,10 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
           }
         }
       }
-      ip.map(|addr| (addr, loc))
+      ip.map(|addr| {
+        let timezone = loc.as_deref().and_then(timezone_for_country).map(str::to_string);
+        ProxyExitGeo { ip: addr, country: loc, city: None, timezone }
+      })
     });
   }
 
@@ -6419,11 +6473,11 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
       }
       let val = resp.json::<serde_json::Value>().await.ok()?;
       let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      Some((ip, None))
+      Some(ProxyExitGeo { ip, country: None, city: None, timezone: None })
     });
   }
 
-  let mut fallback_ip: Option<(String, Option<String>)> = None;
+  let mut fallback_ip: Option<ProxyExitGeo> = None;
   let mut grace_deadline: Option<tokio::time::Instant> = None;
 
   while !set.is_empty() {
@@ -6438,38 +6492,43 @@ pub async fn probe_proxy_exit_ip(raw_proxy: &str) -> Option<(String, Option<Stri
     let Some(joined) = next_res else {
       break;
     };
-    if let Ok(Some((ip, loc))) = joined {
-      if loc.is_some() {
+    if let Ok(Some(geo)) = joined {
+      if geo.timezone.is_some() {
         set.abort_all();
-        return Some((ip, loc));
+        return Some(geo);
       }
       if fallback_ip.is_none() {
-        fallback_ip = Some((ip, None));
+        fallback_ip = Some(geo);
         grace_deadline = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(800));
       }
     }
   }
   set.abort_all();
-  if fallback_ip.is_some() {
+  // IP tanpa zona waktu belum cukup untuk akun berproxy: coba sumber
+  // terakhir yang memberi timezone sebelum menyerah ke fallback.
+  let resp = client
+    .get("http://ip-api.com/json/?fields=status,query,countryCode,city,timezone")
+    .send()
+    .await;
+  let resp = match resp {
+    Ok(resp) if resp.status().is_success() => resp,
+    _ => return fallback_ip,
+  };
+  let val = match resp.json::<serde_json::Value>().await {
+    Ok(val) => val,
+    Err(_) => return fallback_ip,
+  };
+  if val.get("status").and_then(|v| v.as_str()) != Some("success") {
     return fallback_ip;
   }
-
-  let resp = client
-    .get("http://ip-api.com/json/?fields=status,query,countryCode,city")
-    .send()
-    .await
-    .ok()?;
-  if !resp.status().is_success() {
-    return None;
-  }
-  let val = resp.json::<serde_json::Value>().await.ok()?;
-  if val.get("status").and_then(|v| v.as_str()) != Some("success") {
-    return None;
-  }
-  let ip = parse_valid_exit_ip(val.get("query")?.as_str()?)?;
-  let country = val.get("countryCode").and_then(|v| v.as_str()).unwrap_or("");
-  let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-  Some((ip, format_exit_location(country, city)))
+  let Some(ip) = val.get("query").and_then(|v| v.as_str()).and_then(parse_valid_exit_ip) else {
+    return fallback_ip;
+  };
+  let country = clean_geo_field(val.get("countryCode").and_then(|v| v.as_str()));
+  let city = clean_geo_field(val.get("city").and_then(|v| v.as_str()));
+  let timezone = clean_geo_field(val.get("timezone").and_then(|v| v.as_str()))
+    .or_else(|| country.as_deref().and_then(timezone_for_country).map(str::to_string));
+  Some(ProxyExitGeo { ip, country, city, timezone })
 }
 
 #[cfg(windows)]

@@ -78,6 +78,7 @@ import java.util.concurrent.atomic.AtomicLong
 class AccountWebActivity : AppCompatActivity() {
 
     private lateinit var headerTitleView: TextView
+    private lateinit var headerProxyView: TextView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var closePopupBtn: Button
@@ -487,8 +488,15 @@ class AccountWebActivity : AppCompatActivity() {
                 };
                 if (isPrimaryHost) {
                   const origFetch = window.fetch;
+                  const isMuseHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai');
                   if (typeof origFetch === 'function') {
                     window.__maamOrigFetch = origFetch;
+                    // Do not wrap Muse fetch at all: its live browser viewer
+                    // can sit on "Memuat tugas browser" with an empty frame
+                    // even after the server task finished, so the viewer
+                    // stream must see the page's native fetch untouched.
+                    // Quota/identity probes use __maamOrigFetch directly.
+                    if (!isMuseHost) {
                     const UPLOAD_PATH_RE = /\/(?:fs\/|upload|files\/|attachments?\/|media\/|presign|blob)/i;
                     const isBinaryReqBody = (body) => {
                       if (!body) return false;
@@ -521,11 +529,13 @@ class AccountWebActivity : AppCompatActivity() {
                           // fetch streams. Cloning (teeing) those responses for
                           // quota inspection can back-pressure the viewer and
                           // leave it on chromewebdata / "Menghubungkan ke
-                          // browser". Only inspect account/quota-shaped paths.
-                          const isMuseHost = initHost === 'muse.ai' || initHost.endsWith('.muse.ai');
-                          const QUOTA_PATH_RE = /(?:subscription|billing|quota|usage|account|profile|credits?|plan|entitlement|whoami|\/me(?:\/|$)|user)/i;
-                          const skipMuseNonQuota = isMuseHost && !QUOTA_PATH_RE.test(reqPath);
-                          const skipBodyClone = !reqPath || skipMuseNonQuota || isUploadReq || res.bodyUsed || contentLen > 1048576 || UPLOAD_PATH_RE.test(reqPath);
+                          // browser". The v0.9.15 quota-path allowlist was still
+                          // too broad: a browser endpoint containing account,
+                          // user, or profile would match and be cloned. Muse
+                          // quota is already read by the identity probe's
+                          // subscription server action, so never clone a Muse
+                          // fetch response at all.
+                          const skipBodyClone = !reqPath || isUploadReq || res.bodyUsed || contentLen > 1048576 || UPLOAD_PATH_RE.test(reqPath);
                           if (!skipBodyClone && !ct.includes('event-stream') && !ct.includes('ndjson') && !ct.includes('stream') && (ct.includes('json') || ct.includes('text'))) {
                             res.clone().text().then(inspectText).catch(() => {});
                           }
@@ -541,6 +551,7 @@ class AccountWebActivity : AppCompatActivity() {
                       }).catch(() => {});
                       return p;
                     };
+                    }
                   }
                   const OrigWS = window.WebSocket;
                   const skipWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
@@ -573,9 +584,15 @@ class AccountWebActivity : AppCompatActivity() {
                 window.__maamBlobDownloads = downloads;
                 const createObjectURL = URL.createObjectURL.bind(URL);
                 const revokeObjectURL = URL.revokeObjectURL.bind(URL);
+                const blobHost = (location.hostname || '').toLowerCase();
+                const isMuseBlobHost = blobHost === 'muse.ai' || blobHost.endsWith('.muse.ai');
                 URL.createObjectURL = (object) => {
                   const url = createObjectURL(object);
-                  if (object instanceof Blob && object.size <= 67108864) {
+                  // Muse's live browser viewer may cycle blob URLs for its
+                  // stream; retaining them in the download map and delaying
+                  // revoke can hold stale frames. Pass Muse blobs through
+                  // untouched (anchor downloads still fetch the live URL).
+                  if (!isMuseBlobHost && object instanceof Blob && object.size <= 67108864) {
                     if (objectUrls.size >= 32) {
                       const oldest = objectUrls.keys().next().value;
                       if (oldest) objectUrls.delete(oldest);
@@ -1391,12 +1408,27 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 15f
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
+        }
+
+        headerProxyView = TextView(this).apply {
+            setTextColor(Color.parseColor(if (dark) "#94A3B8" else "#64748B"))
+            textSize = 11f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+
+        val headerTextColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), 0, dp(10), 0)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f,
             )
+            addView(headerTitleView)
+            addView(headerProxyView)
         }
 
         refreshBtn = Button(this).apply {
@@ -1418,7 +1450,18 @@ class AccountWebActivity : AppCompatActivity() {
                         loadingView.visibility = View.VISIBLE
                         scheduleMainLoadTimeout(spec, target)
                     }
-                    if (target.url.isNullOrBlank()) {
+                    if (spec != null && popupWebView == null) {
+                        // Fail-closed: pasang ulang proxy akun sebelum
+                        // memuat ulang, jangan pernah lolos IP HP.
+                        applyAndroidProxyIfNeeded(spec) {
+                            if (isDestroyed || isFinishing) return@applyAndroidProxyIfNeeded
+                            if (target.url.isNullOrBlank()) {
+                                target.loadUrl(spec.entryUrl)
+                            } else {
+                                target.reload()
+                            }
+                        }
+                    } else if (target.url.isNullOrBlank()) {
                         spec?.let { target.loadUrl(it.entryUrl) }
                     } else {
                         target.reload()
@@ -1428,7 +1471,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
 
         topBar.addView(backBtn)
-        topBar.addView(headerTitleView)
+        topBar.addView(headerTextColumn)
         topBar.addView(refreshBtn)
 
         val contentFrame = FrameLayout(this).apply {
@@ -1704,12 +1747,15 @@ class AccountWebActivity : AppCompatActivity() {
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
-        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
-        refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh")
+        backBtn.text = "← Akun"
+        refreshBtn.text = "Muat ulang"
         closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
         downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")
         downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
-        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        headerTitleView.text = "Memeriksa sesi…"
+        val proxyLabel = spec.proxyExitLabel?.takeIf { it.isNotBlank() }
+        headerProxyView.text = proxyLabel ?: ""
+        headerProxyView.visibility = if (proxyLabel != null) View.VISIBLE else View.GONE
         mainLoadErrorShown = false
         museBrowserConnectFirstSeenMs = 0L
         museBrowserConnectLastReloadMs = 0L
@@ -2072,13 +2118,12 @@ class AccountWebActivity : AppCompatActivity() {
                 ProxyController.getInstance().setProxyOverride(cfg, executor) { onReady() }
             }
         } catch (_: Throwable) {
+            // Fail-closed: proxy akun gagal dipasang, halaman TIDAK
+            // dimuat memakai IP HP.
             AccountSessionCoordinator.emitSessionFailed(
                 spec.switchSeq,
                 spec.viewInstanceId,
-                AccountSessionLanguage.text(
-                    "Android WebView 无法应用账号代理",
-                    "Android WebView could not apply the account proxy",
-                ),
+                "Proxy akun gagal dipasang, halaman tidak dibuka agar tidak memakai IP HP. Periksa proxy lalu coba lagi.",
             )
             closeAndFinishFromManager()
         }
@@ -2145,7 +2190,7 @@ class AccountWebActivity : AppCompatActivity() {
         mainLoadErrorShown = false
         hideMainLoadError()
         loadingView.visibility = View.VISIBLE
-        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        headerTitleView.text = "Memeriksa sesi…"
         scheduleMainLoadTimeout(spec, view)
         applyAndroidProxyIfNeeded(spec) {
             if (isDestroyed || isFinishing || !ownsMainView(view, spec)) return@applyAndroidProxyIfNeeded
@@ -2346,16 +2391,46 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 if (spec.providerId == "muse" && mainInputEnabled) {
-                    // The spinner in Noah's screenshot belongs to Muse's
-                    // in-page live-browser viewer (chromewebdata tab), not
-                    // to the native page load: the Muse page already
-                    // committed and revealed, which cancels the native
-                    // 30s load timeout. If that viewer stays on
-                    // "Menghubungkan ke browser" for 30s, reload once so
-                    // it re-establishes its connection. At most one reload
-                    // every two minutes, so a dead server cannot loop it.
+                    // The spinner in Noah's screenshot/video belongs to
+                    // Muse's in-page live-browser viewer, not to the native
+                    // page load: the Muse page already committed and
+                    // revealed, which cancels the native 30s load timeout.
+                    // The server task can finish (tiktok.com tab, status
+                    // Selesai) while the viewer frame stays empty on
+                    // "Memuat tugas browser". If that viewer stays stuck
+                    // for 30s, reload once so it re-establishes its stream.
+                    // At most one reload every two minutes, so a dead
+                    // server cannot loop it.
                     mainWebView?.evaluateJavascript(
-                        "(() => { const t = document.body ? document.body.innerText : ''; return t.includes('chromewebdata') && t.includes('Menghubungkan ke browser'); })()",
+                        """
+                        (() => {
+                          try {
+                            const parts = [];
+                            const seen = new Set();
+                            let totalLen = 0;
+                            let visited = 0;
+                            const collect = (root, depth) => {
+                              if (!root || depth > 4 || seen.has(root) || totalLen > 200000) return;
+                              seen.add(root);
+                              const text = root.innerText || root.textContent || '';
+                              if (text) { parts.push(text); totalLen += text.length; }
+                              const els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+                              for (const el of els) {
+                                if (++visited > 4000 || totalLen > 200000) return;
+                                if (el.shadowRoot) collect(el.shadowRoot, depth + 1);
+                                if (el.tagName === 'IFRAME') {
+                                  try { collect(el.contentDocument, depth + 1); } catch (_) {}
+                                }
+                              }
+                            };
+                            collect(document, 0);
+                            const t = parts.join('\n');
+                            const stuck = /Menghubungkan ke browser|Connecting to (?:the )?browser|Memuat tugas browser|Loading (?:the )?browser task/i.test(t);
+                            const viewerContext = t.includes('chromewebdata') || /Kontrol browser|Browser control|Anda memegang kendali|You(?:'re| are) in control|Hentikan|Stop/i.test(t);
+                            return stuck && viewerContext;
+                          } catch (_) { return false; }
+                        })()
+                        """.trimIndent(),
                     ) { raw ->
                         if (identityProbeRunnable !== this ||
                             !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)
@@ -2369,7 +2444,9 @@ class AccountWebActivity : AppCompatActivity() {
                             ) {
                                 museBrowserConnectLastReloadMs = now
                                 museBrowserConnectFirstSeenMs = 0L
-                                mainWebView?.reload()
+                                applyAndroidProxyIfNeeded(spec) {
+                                    if (!isDestroyed && !isFinishing) mainWebView?.reload()
+                                }
                             }
                         } else {
                             museBrowserConnectFirstSeenMs = 0L

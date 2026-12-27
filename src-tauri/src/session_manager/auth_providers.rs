@@ -2535,6 +2535,7 @@ impl SessionManager {
         entry_url: sso_url.to_string(),
         allowed_hosts: spec.allowed_hosts,
         proxy_url: resolved_mobile_proxy,
+        proxy_exit_label: None,
         timezone,
         timezone_init_script,
         desktop_bridge_script,

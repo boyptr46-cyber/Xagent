@@ -470,6 +470,7 @@ export const indonesian = {
   "创建中...": "Membuat...",
   "创建并打开": "Buat dan buka",
   "备注名称": "Nama tampilan",
+  "时区自动跟随代理出口 IP（无代理时跟随系统），无需手动选择。": "Zona waktu otomatis mengikuti IP keluar proxy (tanpa proxy mengikuti sistem), tidak perlu dipilih manual.",
   "自定义时区（留空跟随系统）": "Zona waktu kustom (kosongkan untuk bawaan sistem)",
   "IANA 时区（例如 America/New_York、Asia/Tokyo）": "Zona waktu IANA (mis. America/New_York atau Asia/Tokyo)",
   "粘贴 Cookie 请求头（a=1; b=2）、Netscape cookies.txt 或浏览器导出的 JSON 数组...": "Tempel header Cookie (a=1; b=2), cookies.txt Netscape, atau JSON hasil ekspor...",

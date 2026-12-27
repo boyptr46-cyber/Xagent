@@ -470,6 +470,7 @@ export const english = {
   "创建中...": "Creating...",
   "创建并打开": "Create and open",
   "备注名称": "Display name",
+  "时区自动跟随代理出口 IP（无代理时跟随系统），无需手动选择。": "Time zone follows the proxy exit IP automatically (system default without a proxy); no manual selection needed.",
   "自定义时区（留空跟随系统）": "Custom time zone (blank for system default)",
   "IANA 时区（例如 America/New_York、Asia/Tokyo）": "IANA time zone (e.g. America/New_York or Asia/Tokyo)",
   "粘贴 Cookie 请求头（a=1; b=2）、Netscape cookies.txt 或浏览器导出的 JSON 数组...": "Paste a Cookie header (a=1; b=2), Netscape cookies.txt, or exported JSON...",

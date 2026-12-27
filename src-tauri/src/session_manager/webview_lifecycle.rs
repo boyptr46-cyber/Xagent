@@ -3537,6 +3537,51 @@ impl SessionManager {
       uuid: account.uuid.clone(),
     };
 
+    // Fail-closed proxy (v0.9.17): akun berproxy wajib terbukti keluar
+    // lewat proxy itu sebelum halaman dimuat. Cek IP keluar + negara +
+    // zona waktu lewat proxy yang sama; gagal = halaman tidak dibuka,
+    // tidak pernah lolos memakai IP HP. Zona waktu otomatis mengikuti
+    // IP keluar, pilihan manual lama diabaikan. Akun tanpa proxy memakai
+    // zona sistem.
+    let effective_proxy = {
+      let locked = self.inner.lock().await;
+      match Self::resolve_account_effective_proxy(&locked.store, &account) {
+        Ok(proxy) => proxy,
+        Err(err) => {
+          drop(locked);
+          let mut locked = self.inner.lock().await;
+          locked.notice = Some(format!(
+            "Proxy akun tidak valid, halaman tidak dibuka agar tidak memakai IP HP. {err}"
+          ));
+          return Ok(Self::snapshot_from_locked(&locked));
+        }
+      }
+    };
+    let (proxy_exit_label, auto_timezone) = match &effective_proxy {
+      Some(proxy) => {
+        let raw = platform::format_account_proxy(proxy);
+        match platform::probe_proxy_exit_geo(&raw).await {
+          Some(geo) if geo.timezone.is_some() => {
+            let tz = geo.timezone.clone().unwrap_or_default();
+            let loc = geo.location_label().unwrap_or_else(|| "-".to_string());
+            (
+              Some(format!("IP keluar: {} · {} · {}", geo.ip, loc, tz)),
+              Some(tz),
+            )
+          }
+          _ => {
+            let mut locked = self.inner.lock().await;
+            locked.notice = Some(
+              "Proxy akun tidak terverifikasi (IP keluar/zona waktu tidak terbaca), halaman tidak dibuka agar tidak memakai IP HP. Periksa proxy lalu coba lagi."
+                .to_string(),
+            );
+            return Ok(Self::snapshot_from_locked(&locked));
+          }
+        }
+      }
+      None => (None, None),
+    };
+
     let (spec, target_entry_url, resolved_mobile_proxy, desktop_bridge_script) = {
       let mut locked = self.inner.lock().await;
       if self.current_seq.load(Ordering::SeqCst) != expected_seq {
@@ -3544,12 +3589,16 @@ impl SessionManager {
       }
       let spec = resolve_provider(&account.provider_id)
         .ok_or_else(|| "未找到对应的服务配置".to_string())?;
-      let proxy_result = Self::resolve_account_effective_proxy(&locked.store, &account)
-        .and_then(|proxy| proxy.as_ref().map(crate::proxy_bridge::resolve_local_http_proxy).transpose());
+      let proxy_result = effective_proxy
+        .as_ref()
+        .map(crate::proxy_bridge::resolve_local_http_proxy)
+        .transpose();
       let resolved_mobile_proxy = match proxy_result {
         Ok(proxy) => proxy.map(|url| platform::format_account_proxy(&url)),
         Err(err) => {
-          locked.notice = Some(err);
+          locked.notice = Some(format!(
+            "Jembatan proxy lokal gagal, halaman tidak dibuka agar tidak memakai IP HP. {err}"
+          ));
           return Ok(Self::snapshot_from_locked(&locked));
         }
       };
@@ -3573,7 +3622,7 @@ impl SessionManager {
     };
 
     let timezone_init_script = Self::build_mobile_session_init_script(
-      account.timezone.as_deref(),
+      auto_timezone.as_deref(),
       self.auto_approve.load(Ordering::SeqCst),
     );
     let payload = crate::platform::mobile::OpenMobileAccountPayload {
@@ -3585,7 +3634,8 @@ impl SessionManager {
       entry_url: target_entry_url,
       allowed_hosts: spec.allowed_hosts,
       proxy_url: resolved_mobile_proxy,
-      timezone: account.timezone.clone(),
+      proxy_exit_label,
+      timezone: auto_timezone,
       timezone_init_script,
       desktop_bridge_script,
       switch_seq: expected_seq,
