@@ -3402,11 +3402,14 @@ const groupTaskSummaryExpanded: Record<string, boolean> = {};
 let groupStoppingId = "";
 type DesktopChatSortMode = "manual" | "recent";
 function loadDesktopChatSortMode(): DesktopChatSortMode {
+  // v0.9.18 (Noah): daftar chat/akun urutannya diam tetap. Membuka item
+  // urutan ke-3 tidak boleh memindahkannya ke urutan ke-1, jadi mode
+  // "recent" (aktivitas terbaru di atas) dimatikan; urutan hanya berubah
+  // bila pengguna sendiri menggeser manual.
   try {
-    return localStorage.getItem(DESKTOP_CHAT_SORT_MODE_KEY) === "manual" ? "manual" : "recent";
-  } catch {
-    return "recent";
-  }
+    localStorage.setItem(DESKTOP_CHAT_SORT_MODE_KEY, "manual");
+  } catch {}
+  return "manual";
 }
 function saveDesktopChatSortMode(mode: DesktopChatSortMode): void {
   try {
@@ -3494,16 +3497,7 @@ function sortChatEntries<
   entries.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     if (a.pinned) return compareManual(a, b);
-    if (desktopChatSortMode === "recent") {
-      if (a.activityMs !== b.activityMs) return b.activityMs - a.activityMs;
-      const ai = orderIndexMap.get(a.id);
-      const bi = orderIndexMap.get(b.id);
-      if (ai !== undefined && bi !== undefined) return ai - bi;
-      if (ai !== undefined) return -1;
-      if (bi !== undefined) return 1;
-      if (a.timeMs !== b.timeMs) return b.timeMs - a.timeMs;
-      return a.orderRank - b.orderRank;
-    }
+    // Selalu urutan manual/tetap: aktivitas membuka chat tidak mengurut ulang.
     return compareManual(a, b);
   });
 }
@@ -14303,7 +14297,7 @@ function renderAccountRowHtml(
           ` : ""}
           <button class="action-icon-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("账号设置")}" type="button">${ICON_EDIT}</button>
           <button class="action-icon-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("从本机移除")}" type="button">${ICON_TRASH}</button>
-          ${isMobile && canReorder ? `<button class="mob-drag-handle" data-mob-drag-provider="${escapeHtml(acc.providerId)}" data-mob-drag-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
+          ${isMobile && canReorder ? `<button class="mob-drag-handle" data-mob-drag-provider="${escapeHtml(acc.providerId)}" data-mob-drag-uuid="${escapeHtml(acc.uuid)}" title="Tahan lalu seret untuk menggeser urutan" aria-label="Tahan lalu seret untuk menggeser urutan" type="button">${ICON_GRIP_SIX}</button>` : ""}
         </div>
       </div>
       ${!isLoggedOut && !hasPageError && acc.quotaDetail ? renderQuotaDetailPanel(acc.quotaDetail, alertStatus, extraDepleted) : ""}
@@ -14436,7 +14430,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
             </div>
           </div>
-          ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
+          ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="Tahan lalu seret untuk menggeser urutan" aria-label="Tahan lalu seret untuk menggeser urutan" type="button">${ICON_GRIP_SIX}</button>` : ""}
         </div>
       `,
     });
@@ -14529,7 +14523,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             </div>
             ${renderSidebarQuotaStrip(acc, sidebarQuota)}
           </div>
-          ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
+          ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="Tahan lalu seret untuk menggeser urutan" aria-label="Tahan lalu seret untuk menggeser urutan" type="button">${ICON_GRIP_SIX}</button>` : ""}
         </div>
       `,
     });
@@ -14592,7 +14586,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
             </div>
           </div>
-          ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
+          ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="Tahan lalu seret untuk menggeser urutan" aria-label="Tahan lalu seret untuk menggeser urutan" type="button">${ICON_GRIP_SIX}</button>` : ""}
         </div>
       `,
     });
@@ -20197,7 +20191,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelectorAll<HTMLButtonElement>("[data-chat-sort-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const next: DesktopChatSortMode = btn.dataset.chatSortMode === "recent" ? "recent" : "manual";
+      const next: DesktopChatSortMode = "manual";
       if (desktopChatSortMode === next) return;
       desktopChatSortMode = next;
       saveDesktopChatSortMode(next);
@@ -20208,7 +20202,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-chat-sort-toggle]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const next: DesktopChatSortMode = desktopChatSortMode === "recent" ? "manual" : "recent";
+      const next: DesktopChatSortMode = "manual";
       desktopChatSortMode = next;
       saveDesktopChatSortMode(next);
       rerenderPreservingScroll();

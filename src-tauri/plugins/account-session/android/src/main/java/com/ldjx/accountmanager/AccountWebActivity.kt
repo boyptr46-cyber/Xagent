@@ -116,7 +116,7 @@ class AccountWebActivity : AppCompatActivity() {
     private var mainLoadTimeoutGeneration: Long = 0L
     private var mainLoadErrorShown: Boolean = false
     private var museBrowserConnectFirstSeenMs: Long = 0L
-    private var museBrowserConnectLastReloadMs: Long = 0L
+    private var museBrowserReloadOffered: Boolean = false
     private var probeAwaitingConfirm: Boolean = false
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
@@ -573,6 +573,104 @@ class AccountWebActivity : AppCompatActivity() {
 
         private const val ANDROID_DOWNLOAD_BRIDGE_NAME = "__maamAndroidDownload"
         private const val MAX_BLOB_DOWNLOAD_BYTES = 256L * 1024L * 1024L
+
+        // Chat scroll anchoring (v0.9.18): opening a chat lands on the last
+        // message (bottom), stays there while content loads, but never
+        // drags the user back down after they scroll up to read history.
+        private const val CHAT_SCROLL_ANCHOR_SCRIPT = """
+            (() => {
+              try {
+                if (window.__maamChatScrollAnchor) {
+                  window.__maamChatScrollAnchor.openChat();
+                  return;
+                }
+                const state = {
+                  pinned: true,
+                  programmaticUntil: 0,
+                  href: location.href,
+                  userMoved: false,
+                };
+                const composer = () => document.querySelector(
+                  'textarea, [contenteditable="true"], [role="textbox"]');
+                const container = () => {
+                  let best = null;
+                  let bestScore = 0;
+                  const els = document.querySelectorAll('main, section, div');
+                  for (const el of els) {
+                    const range = el.scrollHeight - el.clientHeight;
+                    if (range < 80 || el.clientHeight < 200) continue;
+                    const style = getComputedStyle(el);
+                    if (!/(auto|scroll)/.test(style.overflowY)) continue;
+                    const score = range + el.clientHeight;
+                    if (score > bestScore) { bestScore = score; best = el; }
+                  }
+                  return best || document.scrollingElement;
+                };
+                const distanceFromBottom = (el) =>
+                  el ? el.scrollHeight - el.clientHeight - el.scrollTop : 0;
+                const toBottom = () => {
+                  if (!state.pinned || !composer()) return;
+                  const el = container();
+                  if (!el) return;
+                  state.programmaticUntil = Date.now() + 300;
+                  el.scrollTop = el.scrollHeight;
+                  if (el === document.scrollingElement) {
+                    window.scrollTo(0, document.documentElement.scrollHeight);
+                  }
+                };
+                const openChat = () => {
+                  state.href = location.href;
+                  state.pinned = true;
+                  state.userMoved = false;
+                  [0, 250, 700, 1400, 2500].forEach((ms) =>
+                    setTimeout(() => { if (!state.userMoved) toBottom(); }, ms));
+                };
+                document.addEventListener('wheel', (e) => {
+                  if (e.deltaY < 0) { state.pinned = false; state.userMoved = true; }
+                }, { passive: true, capture: true });
+                let touchY = null;
+                document.addEventListener('touchstart', (e) => {
+                  touchY = e.touches && e.touches[0] ? e.touches[0].clientY : null;
+                }, { passive: true, capture: true });
+                document.addEventListener('touchmove', (e) => {
+                  const y = e.touches && e.touches[0] ? e.touches[0].clientY : null;
+                  // Finger moving down = reading older messages above.
+                  if (touchY !== null && y !== null && y - touchY > 24) {
+                    state.pinned = false;
+                    state.userMoved = true;
+                  }
+                }, { passive: true, capture: true });
+                document.addEventListener('scroll', (e) => {
+                  if (Date.now() < state.programmaticUntil) return;
+                  const el = e.target === document ? document.scrollingElement : e.target;
+                  if (!el || typeof el.scrollHeight !== 'number') return;
+                  const dist = distanceFromBottom(el);
+                  if (dist > 140) { state.pinned = false; state.userMoved = true; }
+                  else if (dist < 80) { state.pinned = true; }
+                }, { passive: true, capture: true });
+                const observer = new MutationObserver(() => {
+                  if (state.pinned) requestAnimationFrame(toBottom);
+                });
+                const startObserver = () => {
+                  if (document.body) {
+                    observer.observe(document.body, { childList: true, subtree: true });
+                  }
+                };
+                if (document.body) startObserver();
+                else document.addEventListener('DOMContentLoaded', startObserver);
+                document.addEventListener('load', () => {
+                  if (state.pinned) requestAnimationFrame(toBottom);
+                }, true);
+                setInterval(() => {
+                  if (location.href !== state.href) openChat();
+                  else if (state.pinned) toBottom();
+                }, 800);
+                window.__maamChatScrollAnchor = { openChat };
+                openChat();
+              } catch (_) {}
+            })();
+        """
+
         private const val BLOB_DOWNLOAD_INIT_SCRIPT = """
             (() => {
               try {
@@ -1442,6 +1540,13 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
             setOnClickListener {
+                // Manual reload only: clear any stuck-viewer offer first.
+                museBrowserConnectFirstSeenMs = 0L
+                museBrowserReloadOffered = false
+                if (::refreshBtn.isInitialized) {
+                    refreshBtn.text = "Muat ulang"
+                    refreshBtn.contentDescription = "Muat ulang halaman"
+                }
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
                     val spec = currentSpec
@@ -1758,7 +1863,7 @@ class AccountWebActivity : AppCompatActivity() {
         headerProxyView.visibility = if (proxyLabel != null) View.VISIBLE else View.GONE
         mainLoadErrorShown = false
         museBrowserConnectFirstSeenMs = 0L
-        museBrowserConnectLastReloadMs = 0L
+        museBrowserReloadOffered = false
         hideMainLoadError()
         loadingView.visibility = View.VISIBLE
 
@@ -1897,6 +2002,11 @@ class AccountWebActivity : AppCompatActivity() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     if (!ownsMainView(view, spec)) return
                     view.evaluateJavascript(BLOB_DOWNLOAD_INIT_SCRIPT, null)
+                    if (spec.providerId == "muse" || spec.providerId == "hark" ||
+                        spec.providerId == "cue"
+                    ) {
+                        view.evaluateJavascript(CHAT_SCROLL_ANCHOR_SCRIPT, null)
+                    }
                     snapshotLegacyVaultIfNeeded(spec, url)
                     spec.desktopBridgeScript?.takeIf { it.isNotBlank() }?.let { bridgeJs ->
                         view.evaluateJavascript(bridgeJs, null)
@@ -2034,21 +2144,19 @@ class AccountWebActivity : AppCompatActivity() {
                         spec.desktopBridgeScript?.takeIf { it.isNotBlank() }?.let { bridgeJs ->
                             created.evaluateJavascript(bridgeJs, null)
                         }
-                        if (spec.providerId == "muse") {
-                            // A parked Muse page was onPause()d; its live
-                            // browser/chat connections are stale even though
-                            // the DOM still renders. Reload the same URL so
-                            // the viewer reconnects instead of spinning on
-                            // chromewebdata. The native load timeout above
-                            // still guards this navigation, and the profile
-                            // (cookies/session) is unchanged.
-                            museBrowserConnectFirstSeenMs = 0L
-                            museBrowserConnectLastReloadMs = 0L
-                            created.loadUrl(restoredUrl)
-                        } else {
-                            committedAuthority = Uri.parse(restoredUrl).encodedAuthority
-                            AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
+                        // Show the parked page exactly as left: no automatic
+                        // navigation/reload, so chat scroll position and any
+                        // typed draft survive. If its live connections are
+                        // stale, the user can tap Muat ulang manually.
+                        museBrowserConnectFirstSeenMs = 0L
+                        museBrowserReloadOffered = false
+                        if (spec.providerId == "muse" || spec.providerId == "hark" ||
+                            spec.providerId == "cue"
+                        ) {
+                            created.evaluateJavascript(CHAT_SCROLL_ANCHOR_SCRIPT, null)
                         }
+                        committedAuthority = Uri.parse(restoredUrl).encodedAuthority
+                        AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
                     }
                 }
             }
@@ -2391,16 +2499,12 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 if (spec.providerId == "muse" && mainInputEnabled) {
-                    // The spinner in Noah's screenshot/video belongs to
-                    // Muse's in-page live-browser viewer, not to the native
-                    // page load: the Muse page already committed and
-                    // revealed, which cancels the native 30s load timeout.
-                    // The server task can finish (tiktok.com tab, status
-                    // Selesai) while the viewer frame stays empty on
-                    // "Memuat tugas browser". If that viewer stays stuck
-                    // for 30s, reload once so it re-establishes its stream.
-                    // At most one reload every two minutes, so a dead
-                    // server cannot loop it.
+                    // The spinner belongs to Muse's in-page live-browser
+                    // viewer, not the native page load. NEVER reload the
+                    // chat page automatically for it: a forced reload moves
+                    // the chat, loses scroll position and any typed draft.
+                    // If the viewer stays stuck for 30s, only offer a manual
+                    // reload via the header button; the user decides.
                     mainWebView?.evaluateJavascript(
                         """
                         (() => {
@@ -2440,16 +2544,24 @@ class AccountWebActivity : AppCompatActivity() {
                             if (museBrowserConnectFirstSeenMs == 0L) {
                                 museBrowserConnectFirstSeenMs = now
                             } else if (now - museBrowserConnectFirstSeenMs >= MAIN_LOAD_TIMEOUT_MS &&
-                                now - museBrowserConnectLastReloadMs >= 120_000L
+                                !museBrowserReloadOffered
                             ) {
-                                museBrowserConnectLastReloadMs = now
-                                museBrowserConnectFirstSeenMs = 0L
-                                applyAndroidProxyIfNeeded(spec) {
-                                    if (!isDestroyed && !isFinishing) mainWebView?.reload()
+                                museBrowserReloadOffered = true
+                                if (::refreshBtn.isInitialized) {
+                                    refreshBtn.text = "Muat ulang browser"
+                                    refreshBtn.contentDescription =
+                                        "Viewer browser macet. Ketuk untuk memuat ulang halaman secara manual"
                                 }
                             }
                         } else {
                             museBrowserConnectFirstSeenMs = 0L
+                            if (museBrowserReloadOffered) {
+                                museBrowserReloadOffered = false
+                                if (::refreshBtn.isInitialized) {
+                                    refreshBtn.text = "Muat ulang"
+                                    refreshBtn.contentDescription = "Muat ulang halaman"
+                                }
+                            }
                         }
                     }
                 }
