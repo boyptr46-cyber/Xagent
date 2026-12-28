@@ -1,4 +1,4 @@
-// Xtenzu Auto Translate (v0.9.21) — dua arah di setiap chat akun.
+// Xtenzu Auto Translate (v0.9.22) — dua arah di setiap chat akun.
 // 1) Ketik Bahasa Indonesia -> tombol "ID -> EN" -> pratinjau hasil ->
 //    Noah menekan "Pakai" baru teks kolom diganti. Tidak pernah terkirim
 //    diam-diam.
@@ -148,29 +148,34 @@
     // ---- UI mengambang ----
     const bar = document.createElement('div');
     bar.id = 'maam-translate-bar';
-    bar.style.cssText = 'position:fixed;right:10px;bottom:86px;z-index:2147483000;display:flex;gap:6px;font-family:sans-serif;';
+    bar.style.cssText = 'position:fixed;right:10px;bottom:86px;z-index:2147483000;display:flex;gap:4px;align-items:center;font-family:sans-serif;opacity:.94;';
     const mkBtn = (label) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = label;
-      b.style.cssText = 'background:#0f766e;color:#fff;border:none;border-radius:999px;padding:8px 12px;font-size:13px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;';
+      b.style.cssText = 'background:#0f766e;color:#fff;border:none;border-radius:999px;padding:3px 8px;font-size:11px;line-height:1.5;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.3);cursor:pointer;white-space:nowrap;';
       return b;
     };
-    const btnWrite = mkBtn('🌐 ID → EN');
+    const btnWrite = mkBtn('🌐 ID→EN');
     const btnRead = mkBtn('');
     let readStatus = '';
     const syncReadBtn = () => {
-      btnRead.textContent = !readOn ? 'Baca Indo: Mati'
-        : readStatus ? 'Baca Indo: ' + readStatus : 'Baca Indo: Nyala';
+      btnRead.textContent = !readOn ? 'Baca Indo ✕'
+        : readStatus ? 'Baca Indo ' + readStatus : 'Baca Indo ✓';
       btnRead.style.background = readOn ? '#0f766e' : '#6b7280';
     };
     syncReadBtn();
+    const grip = document.createElement('span');
+    grip.textContent = '⠿';
+    grip.title = 'Seret untuk memindahkan tombol translate (klik dua kali: kembali ke atas kolom ketik)';
+    grip.style.cssText = 'color:#0f766e;font-size:13px;line-height:1;cursor:grab;padding:2px 1px;touch-action:none;user-select:none;';
+    bar.appendChild(grip);
     bar.appendChild(btnWrite);
     bar.appendChild(btnRead);
 
     const preview = document.createElement('div');
     preview.id = 'maam-translate-preview';
-    preview.style.cssText = 'position:fixed;left:10px;right:10px;bottom:132px;z-index:2147483000;background:#111827;color:#f9fafb;border-radius:12px;padding:12px;font-family:sans-serif;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.4);display:none;';
+    preview.style.cssText = 'position:fixed;right:10px;width:min(420px,92vw);bottom:120px;z-index:2147483000;background:#111827;color:#f9fafb;border-radius:12px;padding:12px;font-family:sans-serif;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.4);display:none;';
     const previewText = document.createElement('div');
     previewText.style.cssText = 'white-space:pre-wrap;word-break:break-word;margin-bottom:10px;';
     const previewRow = document.createElement('div');
@@ -191,6 +196,57 @@
       }
       return els[0] || null;
     };
+    // Posisi bar: kecil, menempel di atas kolom ketik (tidak menutupi
+    // teks/tombol kirim). Bisa diseret pakai gagang ⠿; posisi seretan
+    // tersimpan, klik dua kali gagang kembali menempel di atas kolom.
+    const POS_KEY = 'maam.autoTranslate.pos';
+    let draggedPos = null;
+    try { draggedPos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch (_) {}
+    const placeBar = () => {
+      if (draggedPos && isFinite(draggedPos.x) && isFinite(draggedPos.y)) {
+        const x = Math.max(4, Math.min(draggedPos.x, innerWidth - bar.offsetWidth - 4));
+        const y = Math.max(4, Math.min(draggedPos.y, innerHeight - bar.offsetHeight - 4));
+        bar.style.left = x + 'px'; bar.style.top = y + 'px';
+        bar.style.right = 'auto'; bar.style.bottom = 'auto';
+        preview.style.bottom = Math.max(8, innerHeight - y + 6) + 'px';
+        return;
+      }
+      const el = composer();
+      bar.style.left = 'auto'; bar.style.top = 'auto'; bar.style.right = '10px';
+      if (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 80 && r.top > 60) {
+          bar.style.bottom = Math.max(8, innerHeight - r.top + 6) + 'px';
+          preview.style.bottom = Math.max(8, innerHeight - r.top + 36) + 'px';
+          return;
+        }
+      }
+      bar.style.bottom = '86px';
+      preview.style.bottom = '120px';
+    };
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const r = bar.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      grip.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        draggedPos = { x: ev.clientX - dx, y: ev.clientY - dy };
+        placeBar();
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        try { localStorage.setItem(POS_KEY, JSON.stringify(draggedPos)); } catch (_) {}
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+    });
+    grip.addEventListener('dblclick', () => {
+      draggedPos = null;
+      try { localStorage.removeItem(POS_KEY); } catch (_) {}
+      placeBar();
+    });
+    addEventListener('resize', placeBar);
     const composerText = (el) =>
       el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || '');
     const setComposerText = (el, text) => {
@@ -229,7 +285,7 @@
         previewText.textContent = 'Terjemahan gagal. Teks aslimu tidak diubah, coba lagi. (' + (lastError || 'jaringan') + ')';
         btnUse.style.display = 'none';
       } finally {
-        btnWrite.textContent = '🌐 ID → EN';
+        btnWrite.textContent = '🌐 ID→EN';
         btnWrite.disabled = false;
         preview.style.display = 'block';
       }
@@ -264,7 +320,7 @@
         if (!looksEnglish(text)) { el.dataset.maamTr = 'skip'; continue; }
         el.dataset.maamTr = 'pending';
         added++;
-        readStatus = 'menerjemahkan…'; syncReadBtn();
+        readStatus = '…'; syncReadBtn();
         enqueue(async () => {
           try {
             const out = await translate(text, 'en', 'id');
@@ -281,7 +337,7 @@
             const tries = Number(el.dataset.maamTrTries || 0) + 1;
             el.dataset.maamTrTries = String(tries);
             el.dataset.maamTr = tries >= 3 ? 'gagal' : '';
-            readStatus = 'gagal, coba lagi'; syncReadBtn();
+            readStatus = 'gagal'; syncReadBtn();
             if (tries < 3) setTimeout(scheduleScan, 4000);
           }
         });
@@ -296,6 +352,7 @@
       if (!document.body) return;
       if (!bar.isConnected) document.body.appendChild(bar);
       if (!preview.isConnected) document.body.appendChild(preview);
+      placeBar();
       scheduleScan();
     };
     const observer = new MutationObserver((muts) => {
@@ -311,7 +368,7 @@
     const start = () => {
       mount();
       if (document.body) observer.observe(document.body, { childList: true, subtree: true });
-      setInterval(mount, 3000);
+      setInterval(mount, 1000);
     };
     if (document.body) start();
     else document.addEventListener('DOMContentLoaded', start);
