@@ -1905,6 +1905,10 @@ impl SessionManager {
     .initialization_script(crate::site_adapters::NET_HOOK_INIT_JS)
     .initialization_script(PROTOCOL_CAPTURE_INIT_JS)
     .initialization_script(desktop_bridge_js.to_string())
+    // Auto Translate (v0.9.20): script yang sama dengan Android.
+    .initialization_script(include_str!(
+      "../../plugins/account-session/android/src/main/assets/auto_translate.js"
+    ))
     .initialization_script(external_links_script);
 
     if key_for_load.provider_id.is_hark() {

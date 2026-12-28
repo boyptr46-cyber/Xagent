@@ -2012,6 +2012,7 @@ class AccountWebActivity : AppCompatActivity() {
                         spec.providerId == "cue"
                     ) {
                         view.evaluateJavascript(CHAT_SCROLL_ANCHOR_SCRIPT, null)
+                        evaluateAutoTranslateScript(view)
                     }
                     snapshotLegacyVaultIfNeeded(spec, url)
                     spec.desktopBridgeScript?.takeIf { it.isNotBlank() }?.let { bridgeJs ->
@@ -2160,6 +2161,7 @@ class AccountWebActivity : AppCompatActivity() {
                             spec.providerId == "cue"
                         ) {
                             created.evaluateJavascript(CHAT_SCROLL_ANCHOR_SCRIPT, null)
+                            evaluateAutoTranslateScript(created)
                         }
                         committedAuthority = Uri.parse(restoredUrl).encodedAuthority
                         AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
@@ -2250,6 +2252,19 @@ class AccountWebActivity : AppCompatActivity() {
             ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
         } catch (_: Throwable) {
         }
+    }
+
+    // Auto Translate (v0.9.20): script bersama Android+PC dari assets.
+    private var autoTranslateScriptCache: String? = null
+
+    private fun evaluateAutoTranslateScript(view: WebView) {
+        val script = autoTranslateScriptCache ?: try {
+            assets.open("auto_translate.js").bufferedReader().use { it.readText() }
+                .also { autoTranslateScriptCache = it }
+        } catch (_: Throwable) {
+            return
+        }
+        view.evaluateJavascript(script, null)
     }
 
     private fun scheduleMainLoadTimeout(spec: AndroidAccountSessionSpec, view: WebView) {
