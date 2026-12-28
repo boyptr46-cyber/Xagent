@@ -1,11 +1,14 @@
-// Xtenzu Auto Translate (v0.9.20) — dua arah di setiap chat akun.
+// Xtenzu Auto Translate (v0.9.21) — dua arah di setiap chat akun.
 // 1) Ketik Bahasa Indonesia -> tombol "ID -> EN" -> pratinjau hasil ->
 //    Noah menekan "Pakai" baru teks kolom diganti. Tidak pernah terkirim
 //    diam-diam.
 // 2) Balasan Bahasa Inggris -> terjemahan Bahasa Indonesia tampil otomatis
 //    di bawah pesan (bisa dimatikan per akun, tersimpan di profil akun ini).
-// Terjemahan memakai endpoint publik gratis tanpa API key langsung dari
-// halaman (Google Translate gtx, cadangan MyMemory). Teks yang diterjemahkan
+// Terjemahan memakai endpoint publik gratis tanpa API key: SimplyTranslate
+// (mesin Iciba, terbukti jalan dua arah ID<->EN), Google Translate gtx,
+// lalu MyMemory. Di Android permintaan lewat jembatan native
+// __maamTranslate agar tidak terhalang CSP halaman chat dan tetap memakai
+// proxy akun; di PC langsung fetch dari halaman. Teks yang diterjemahkan
 // TIDAK dikirim ke server pengembang Xtenzu/upstream.
 (() => {
   try {
@@ -35,12 +38,54 @@
       return parts;
     };
 
+    const withTimeout = async (promise, ms) => {
+      let timer;
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), ms);
+      });
+      try { return await Promise.race([promise, timeout]); }
+      finally { clearTimeout(timer); }
+    };
+    const fetchJson = async (url) => {
+      const res = await withTimeout(fetch(url), 12000);
+      if (!res.ok) throw new Error('http ' + res.status);
+      return res.json();
+    };
+    // Jembatan native Android: halaman chat bisa memblokir fetch ke domain
+    // terjemahan lewat CSP, jadi native yang meminta (memakai proxy akun).
+    const nativePending = new Map();
+    let nativeSeq = 0;
+    window.__maamTranslateResult = (id, ok, text) => {
+      const job = nativePending.get(id);
+      if (!job) return;
+      nativePending.delete(id);
+      if (ok && text) job.resolve(text); else job.reject(new Error(text || 'native gagal'));
+    };
+    const fetchNative = (text, from, to) => new Promise((resolve, reject) => {
+      const bridge = window.__maamTranslate;
+      if (!bridge || typeof bridge.translate !== 'function') {
+        reject(new Error('jembatan native tidak ada')); return;
+      }
+      const id = 'tr' + (++nativeSeq) + '_' + Date.now();
+      nativePending.set(id, { resolve, reject });
+      setTimeout(() => {
+        if (nativePending.delete(id)) reject(new Error('native timeout'));
+      }, 20000);
+      try { bridge.translate(id, text, from, to); }
+      catch (e) { nativePending.delete(id); reject(e); }
+    });
+    const fetchSimply = async (text, from, to) => {
+      const url = 'https://simplytranslate.org/api/translate/?engine=iciba&from=' +
+        from + '&to=' + to + '&text=' + encodeURIComponent(text);
+      const data = await fetchJson(url);
+      const out = data && data.translated_text;
+      if (!out) throw new Error('simply kosong');
+      return out;
+    };
     const fetchGoogle = async (text, from, to) => {
       const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' +
         from + '&tl=' + to + '&dt=t&q=' + encodeURIComponent(text);
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('gtx ' + res.status);
-      const data = await res.json();
+      const data = await fetchJson(url);
       const out = (data[0] || []).map((seg) => seg && seg[0] ? seg[0] : '').join('');
       if (!out) throw new Error('gtx kosong');
       return out;
@@ -48,22 +93,33 @@
     const fetchMyMemory = async (text, from, to) => {
       const url = 'https://api.mymemory.translated.net/get?q=' +
         encodeURIComponent(text) + '&langpair=' + from + '|' + to;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('mymemory ' + res.status);
-      const data = await res.json();
+      const data = await fetchJson(url);
       const out = data && data.responseData && data.responseData.translatedText;
       if (!out || /MYMEMORY WARNING/i.test(out)) throw new Error('mymemory kuota habis');
       return out;
+    };
+    let lastError = '';
+    const translatePart = async (text, from, to) => {
+      const attempts = [
+        () => fetchNative(text, from, to),
+        () => fetchSimply(text, from, to),
+        () => fetchGoogle(text, from, to),
+        () => fetchMyMemory(text, from, to),
+      ];
+      const errors = [];
+      for (const attempt of attempts) {
+        try { return await attempt(); }
+        catch (e) { errors.push(String(e && e.message || e)); }
+      }
+      lastError = errors.join('; ');
+      throw new Error(lastError);
     };
     const translate = async (text, from, to) => {
       const key = from + '>' + to + ':' + text;
       if (cache.has(key)) return cache.get(key);
       const parts = chunk(text, 450);
       const done = [];
-      for (const part of parts) {
-        try { done.push(await fetchGoogle(part, from, to)); }
-        catch (_) { done.push(await fetchMyMemory(part, from, to)); }
-      }
+      for (const part of parts) done.push(await translatePart(part, from, to));
       const out = done.join('');
       if (cache.size > 400) cache.clear();
       cache.set(key, out);
@@ -86,7 +142,7 @@
     const looksEnglish = (text) => {
       const en = (text.match(EN_WORDS) || []).length;
       const id = (text.match(ID_WORDS) || []).length;
-      return en >= 3 && en > id * 1.5;
+      return en >= 2 && en > id;
     };
 
     // ---- UI mengambang ----
@@ -102,8 +158,10 @@
     };
     const btnWrite = mkBtn('🌐 ID → EN');
     const btnRead = mkBtn('');
+    let readStatus = '';
     const syncReadBtn = () => {
-      btnRead.textContent = readOn ? 'Baca Indo: Nyala' : 'Baca Indo: Mati';
+      btnRead.textContent = !readOn ? 'Baca Indo: Mati'
+        : readStatus ? 'Baca Indo: ' + readStatus : 'Baca Indo: Nyala';
       btnRead.style.background = readOn ? '#0f766e' : '#6b7280';
     };
     syncReadBtn();
@@ -168,7 +226,7 @@
         btnUse.style.display = '';
       } catch (_) {
         pendingEnglish = '';
-        previewText.textContent = 'Terjemahan gagal (jaringan/layanan sibuk). Teks aslimu tidak diubah, coba lagi.';
+        previewText.textContent = 'Terjemahan gagal. Teks aslimu tidak diubah, coba lagi. (' + (lastError || 'jaringan') + ')';
         btnUse.style.display = 'none';
       } finally {
         btnWrite.textContent = '🌐 ID → EN';
@@ -196,16 +254,17 @@
     const SKIP = 'textarea,input,button,nav,header,footer,code,pre,script,style,#maam-translate-bar,#maam-translate-preview,.maam-translation,[contenteditable="true"]';
     const scan = () => {
       if (!readOn || !document.body) return;
-      const blocks = document.querySelectorAll('main p, main li, [role="main"] p, article p');
+      const blocks = document.querySelectorAll('main p, main li, [role="main"] p, [role="main"] li, article p, article li');
       let added = 0;
       for (const el of blocks) {
         if (added >= 12) break;
         if (el.dataset.maamTr || el.closest(SKIP)) continue;
         const text = (el.innerText || '').trim();
-        if (text.length < 25 || text.length > 4000) continue;
+        if (text.length < 12 || text.length > 4000) continue;
         if (!looksEnglish(text)) { el.dataset.maamTr = 'skip'; continue; }
         el.dataset.maamTr = 'pending';
         added++;
+        readStatus = 'menerjemahkan…'; syncReadBtn();
         enqueue(async () => {
           try {
             const out = await translate(text, 'en', 'id');
@@ -217,8 +276,13 @@
             if (!readOn) div.style.display = 'none';
             el.insertAdjacentElement('afterend', div);
             el.dataset.maamTr = 'done';
+            readStatus = ''; syncReadBtn();
           } catch (_) {
-            el.dataset.maamTr = '';
+            const tries = Number(el.dataset.maamTrTries || 0) + 1;
+            el.dataset.maamTrTries = String(tries);
+            el.dataset.maamTr = tries >= 3 ? 'gagal' : '';
+            readStatus = 'gagal, coba lagi'; syncReadBtn();
+            if (tries < 3) setTimeout(scheduleScan, 4000);
           }
         });
       }

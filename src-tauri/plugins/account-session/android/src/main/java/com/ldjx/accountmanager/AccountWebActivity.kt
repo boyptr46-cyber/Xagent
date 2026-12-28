@@ -126,6 +126,7 @@ class AccountWebActivity : AppCompatActivity() {
     private val activeBlobSessions = HashMap<String, BlobTransferSession>()
     private val blobBridge = AndroidBlobDownloadBridge()
     private val desktopBridge = AndroidDesktopBridge()
+    private val translateBridge = AndroidTranslateBridge()
     private var downloadBannerHideRunnable: Runnable? = null
     private var lastDownloadedUri: Uri? = null
     private var lastDownloadedMime: String = "*/*"
@@ -2267,6 +2268,101 @@ class AccountWebActivity : AppCompatActivity() {
         view.evaluateJavascript(script, null)
     }
 
+
+    // Auto Translate native (v0.9.21): fetch dari halaman chat bisa
+    // terhalang CSP, jadi permintaan terjemahan dijalankan native memakai
+    // proxy akun yang sama. Hasil dikembalikan ke
+    // window.__maamTranslateResult(id, ok, text).
+    private inner class AndroidTranslateBridge {
+        @JavascriptInterface
+        fun translate(id: String, text: String, from: String, to: String) {
+            val spec = currentSpec
+            val view = mainWebView
+            probeExecutor.execute {
+                var ok = false
+                var out = ""
+                try {
+                    out = translateNative(text, from, to, spec?.proxyUrl)
+                    ok = out.isNotBlank()
+                    if (!ok) out = "hasil kosong"
+                } catch (t: Throwable) {
+                    out = t.message ?: "gagal"
+                }
+                val js = "window.__maamTranslateResult && window.__maamTranslateResult(" +
+                    JSONObject.quote(id) + "," + ok + "," + JSONObject.quote(out) + ");"
+                uiHandler.post { view?.evaluateJavascript(js, null) }
+            }
+        }
+    }
+
+    private fun translateNative(text: String, from: String, to: String, proxyUrl: String?): String {
+        val proxy = resolveJavaNetProxy(proxyUrl)
+        check(proxyUrl.isNullOrBlank() || proxy != null) { "proxy akun tidak bisa dipakai" }
+        val encoded = java.net.URLEncoder.encode(text, "UTF-8")
+        val urls = listOf(
+            "https://simplytranslate.org/api/translate/?engine=iciba&from=$from&to=$to&text=$encoded",
+            "https://translate.googleapis.com/translate_a/single?client=gtx&sl=$from&tl=$to&dt=t&q=$encoded",
+            "https://api.mymemory.translated.net/get?q=$encoded&langpair=$from|$to",
+        )
+        var lastError = "gagal"
+        for (raw in urls) {
+            try {
+                val conn = (if (proxy != null) URL(raw).openConnection(proxy)
+                    else URL(raw).openConnection()) as HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                proxyBasicAuth(proxyUrl)?.let {
+                    conn.setRequestProperty("Proxy-Authorization", it)
+                }
+                if (conn.responseCode !in 200..299) {
+                    lastError = "http " + conn.responseCode
+                    conn.disconnect()
+                    continue
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val parsed = parseTranslation(raw, body)
+                if (parsed.isNotBlank()) return parsed
+                lastError = "hasil kosong"
+            } catch (t: Throwable) {
+                lastError = t.message ?: "gagal"
+            }
+        }
+        throw IllegalStateException(lastError)
+    }
+
+    private fun proxyBasicAuth(proxyUrl: String?): String? {
+        val cleaned = proxyUrl?.trim().orEmpty()
+        if (cleaned.isEmpty()) return null
+        val userInfo = runCatching { Uri.parse(cleaned).userInfo }.getOrNull()
+            ?.takeIf { it.contains(":") } ?: return null
+        val decoded = runCatching { URLDecoder.decode(userInfo, "UTF-8") }
+            .getOrDefault(userInfo)
+        return "Basic " + Base64.encodeToString(
+            decoded.toByteArray(Charsets.UTF_8), Base64.NO_WRAP,
+        )
+    }
+
+    private fun parseTranslation(url: String, body: String): String {
+        return when {
+            url.contains("simplytranslate") ->
+                JSONObject(body).optString("translated_text").trim()
+            url.contains("translate.googleapis") -> {
+                val segments = JSONArray(body).optJSONArray(0) ?: return ""
+                buildString {
+                    for (i in 0 until segments.length()) {
+                        append(segments.optJSONArray(i)?.optString(0).orEmpty())
+                    }
+                }.trim()
+            }
+            else -> JSONObject(body).optJSONObject("responseData")
+                ?.optString("translatedText")?.trim()
+                ?.takeUnless { it.contains("MYMEMORY WARNING", ignoreCase = true) }
+                .orEmpty()
+        }
+    }
+
     private fun scheduleMainLoadTimeout(spec: AndroidAccountSessionSpec, view: WebView) {
         cancelMainLoadTimeout()
         val generation = ++mainLoadTimeoutGeneration
@@ -2746,6 +2842,7 @@ class AccountWebActivity : AppCompatActivity() {
         view.setDownloadListener(null)
         view.removeJavascriptInterface(ANDROID_DOWNLOAD_BRIDGE_NAME)
         view.removeJavascriptInterface("__diehaoDesktop")
+        view.removeJavascriptInterface("__maamTranslate")
         if (retain && spec != null) {
             view.visibility = View.INVISIBLE
             view.clearFocus()
@@ -2836,6 +2933,7 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
         wv.addJavascriptInterface(blobBridge, ANDROID_DOWNLOAD_BRIDGE_NAME)
+        wv.addJavascriptInterface(translateBridge, "__maamTranslate")
         if (!isPopup) {
             wv.addJavascriptInterface(desktopBridge, "__diehaoDesktop")
         }
