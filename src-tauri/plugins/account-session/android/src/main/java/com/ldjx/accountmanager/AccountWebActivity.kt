@@ -2246,7 +2246,7 @@ class AccountWebActivity : AppCompatActivity() {
                         // Hanya pesan error dipotong, tanpa isi halaman,
                         // cookie, atau token, untuk overlay diagnostik.
                         museLastConsoleError = (message.message() ?: "-")
-                            .replace(Regex("[A-Za-z0-9_\-]{24,}"), "***")
+                            .replace(Regex("[A-Za-z0-9_-]{24,}"), "***")
                             .take(90)
                         updateDiagOverlay(spec)
                     }
