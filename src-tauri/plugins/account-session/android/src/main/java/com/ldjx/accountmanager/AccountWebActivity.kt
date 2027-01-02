@@ -81,6 +81,8 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var headerProxyView: TextView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
+    private lateinit var desktopModeBtn: Button
+    private lateinit var diagOverlayView: TextView
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
     private lateinit var loadingView: ProgressBar
@@ -119,6 +121,13 @@ class AccountWebActivity : AppCompatActivity() {
     private var museBrowserReloadOffered: Boolean = false
     private var museBrowserWakeAttempted: Boolean = false
     private var museBrowserLastAutoReloadMs: Long = 0L
+    // v0.9.25: viewer diagnostics + recovery state.
+    private var museViewerActive: Boolean = false
+    private var museViewerStuck: Boolean = false
+    private var museViewerReloadAttempts: Int = 0
+    private var musePageFromPark: Boolean = false
+    private var museLastConsoleError: String = "-"
+    private var probeCycleCount: Int = 0
     private var probeAwaitingConfirm: Boolean = false
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
@@ -196,6 +205,17 @@ class AccountWebActivity : AppCompatActivity() {
 
     companion object {
         private const val MAIN_LOAD_TIMEOUT_MS = 30_000L
+        // Mode Web PC (v0.9.25): muse.ai disajikan seperti di PC.
+        private const val DESKTOP_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val DESKTOP_VIEWPORT_SCRIPT = """
+            (() => { try {
+              let m = document.querySelector('meta[name="viewport"]');
+              if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head && document.head.appendChild(m); }
+              m.setAttribute('content', 'width=1280, initial-scale=0.32');
+            } catch (_) {} })();
+        """
         private var proxyOwner: java.lang.ref.WeakReference<AccountWebActivity>? = null
 
         private const val QUOTA_HOOK_INIT_SCRIPT = """
@@ -1608,8 +1628,23 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
+        desktopModeBtn = Button(this).apply {
+            textSize = 13f
+            isAllCaps = false
+            setTextColor(btnTextColor)
+            visibility = View.GONE
+            if (dark) {
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1E293B"))
+                    cornerRadius = dp(8).toFloat()
+                }
+            }
+            setOnClickListener { toggleDesktopMode() }
+        }
+
         topBar.addView(backBtn)
         topBar.addView(headerTextColumn)
+        topBar.addView(desktopModeBtn)
         topBar.addView(refreshBtn)
 
         val contentFrame = FrameLayout(this).apply {
@@ -1678,7 +1713,20 @@ class AccountWebActivity : AppCompatActivity() {
         loadErrorRoot.addView(loadRetryBtn)
         loadErrorRoot.addView(loadBackBtn)
 
+        diagOverlayView = TextView(this).apply {
+            textSize = 10f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.argb(170, 15, 23, 42))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.START,
+            ).apply { setMargins(dp(8), 0, dp(8), dp(8)) }
+        }
         contentFrame.addView(mainWebContainer)
+        contentFrame.addView(diagOverlayView)
         contentFrame.addView(loadingView)
         contentFrame.addView(loadErrorRoot)
         column.addView(topBar)
@@ -1854,6 +1902,103 @@ class AccountWebActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
+    private fun desktopModeEnabled(): Boolean =
+        getSharedPreferences("xtenzu_ui", MODE_PRIVATE)
+            .getBoolean("muse_desktop_mode", true)
+
+    private fun updateDesktopModeBtn(spec: AndroidAccountSessionSpec?) {
+        if (!::desktopModeBtn.isInitialized) return
+        val muse = spec?.providerId == "muse"
+        desktopModeBtn.visibility = if (muse) View.VISIBLE else View.GONE
+        desktopModeBtn.text = if (desktopModeEnabled()) "PC \u2713" else "PC"
+        desktopModeBtn.contentDescription =
+            if (desktopModeEnabled()) "Mode Web PC menyala. Ketuk untuk mematikan"
+            else "Mode Web PC mati. Ketuk untuk menyalakan"
+    }
+
+    private fun applyDesktopModeToView(view: WebView, spec: AndroidAccountSessionSpec) {
+        if (spec.providerId != "muse") return
+        if (desktopModeEnabled()) {
+            view.settings.userAgentString = DESKTOP_UA
+            view.settings.useWideViewPort = true
+            view.settings.loadWithOverviewMode = true
+        } else {
+            val clean = sanitizeAndroidUserAgent(
+                WebSettings.getDefaultUserAgent(this))
+            view.settings.userAgentString = clean
+        }
+    }
+
+    private fun toggleDesktopMode() {
+        val spec = currentSpec ?: return
+        val next = !desktopModeEnabled()
+        getSharedPreferences("xtenzu_ui", MODE_PRIVATE).edit()
+            .putBoolean("muse_desktop_mode", next).apply()
+        updateDesktopModeBtn(spec)
+        val target = mainWebView ?: return
+        applyDesktopModeToView(target, spec)
+        museBrowserConnectFirstSeenMs = 0L
+        museViewerReloadAttempts = 0
+        applyAndroidProxyIfNeeded(spec) {
+            if (isDestroyed || isFinishing || !ownsMainView(target, spec)) {
+                return@applyAndroidProxyIfNeeded
+            }
+            if (target.url.isNullOrBlank()) target.loadUrl(spec.entryUrl)
+            else target.reload()
+        }
+        updateDiagOverlay(spec)
+    }
+
+    private fun updateDiagOverlay(spec: AndroidAccountSessionSpec?) {
+        if (!::diagOverlayView.isInitialized) return
+        if (spec?.providerId != "muse") {
+            diagOverlayView.visibility = View.GONE
+            return
+        }
+        val stuckSec = if (museBrowserConnectFirstSeenMs == 0L) 0
+            else ((android.os.SystemClock.elapsedRealtime() -
+                museBrowserConnectFirstSeenMs) / 1000).toInt()
+        diagOverlayView.text =
+            "Xtenzu 0.9.25 | PC " + (if (desktopModeEnabled()) "ON" else "OFF") +
+            " | viewer " + (if (museViewerStuck) "MACET " + stuckSec + "d"
+                else if (museViewerActive) "aktif" else "-") +
+            " | reload " + museViewerReloadAttempts + "/3" +
+            " | proxy " + (if (spec.proxyUrl.isNullOrBlank()) "tidak" else "ya") +
+            " | " + (if (musePageFromPark) "parkir" else "muat segar") +
+            "\nerror: " + museLastConsoleError.take(90)
+        diagOverlayView.visibility = View.VISIBLE
+    }
+
+    private fun saveComposerDraft(spec: AndroidAccountSessionSpec, draft: String) {
+        if (draft.isBlank()) return
+        getSharedPreferences("xtenzu_draft", MODE_PRIVATE).edit()
+            .putString("draft_" + spec.uuid, draft.take(4000)).apply()
+    }
+
+    private fun restoreComposerDraft(view: WebView, spec: AndroidAccountSessionSpec) {
+        val prefs = getSharedPreferences("xtenzu_draft", MODE_PRIVATE)
+        val draft = prefs.getString("draft_" + spec.uuid, null) ?: return
+        if (draft.isBlank()) return
+        val js = """(() => { try {
+          const el = document.querySelector('textarea, [contenteditable="true"], [role="textbox"]');
+          if (!el) return false;
+          const cur = el.tagName === 'TEXTAREA' ? el.value : el.innerText;
+          if (cur && cur.trim().length > 0) return true;
+          if (el.tagName === 'TEXTAREA') {
+            const setter = Object.getOwnPropertyDescriptor(
+              window.HTMLTextAreaElement.prototype, 'value').set;
+            setter.call(el, """ + JSONObject.quote(draft) + """);
+          } else { el.innerText = """ + JSONObject.quote(draft) + """; }
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        } catch (_) { return false; } })();"""
+        view.evaluateJavascript(js) { raw ->
+            if (raw == "true") {
+                prefs.edit().remove("draft_" + spec.uuid).apply()
+            }
+        }
+    }
+
     private fun supportsMultiProfile(): Boolean =
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
@@ -1898,6 +2043,12 @@ class AccountWebActivity : AppCompatActivity() {
         museBrowserConnectFirstSeenMs = 0L
         museBrowserReloadOffered = false
         museBrowserWakeAttempted = false
+        museViewerActive = false
+        museViewerStuck = false
+        museViewerReloadAttempts = 0
+        musePageFromPark = false
+        updateDesktopModeBtn(spec)
+        updateDiagOverlay(spec)
         hideMainLoadError()
         loadingView.visibility = View.VISIBLE
 
@@ -1938,6 +2089,8 @@ class AccountWebActivity : AppCompatActivity() {
                 applyInitialSettings = cached == null,
                 isPopup = false,
             )
+            musePageFromPark = cached != null
+            applyDesktopModeToView(created, spec)
 
             var mainLoadFailed = false
             created.webViewClient = object : WebViewClient() {
@@ -2042,6 +2195,10 @@ class AccountWebActivity : AppCompatActivity() {
                         view.evaluateJavascript(tzScript, null)
                     }
                     view.evaluateJavascript(BLOB_DOWNLOAD_INIT_SCRIPT, null)
+                    if (spec.providerId == "muse" && desktopModeEnabled()) {
+                        view.evaluateJavascript(DESKTOP_VIEWPORT_SCRIPT, null)
+                    }
+                    restoreComposerDraft(view, spec)
                     if (spec.providerId == "muse" || spec.providerId == "hark" ||
                         spec.providerId == "cue" || spec.providerId == "telegram"
                     ) {
@@ -2079,6 +2236,23 @@ class AccountWebActivity : AppCompatActivity() {
             }
 
             created.webChromeClient = object : WebChromeClient() {
+                override fun onConsoleMessage(
+                    message: android.webkit.ConsoleMessage?,
+                ): Boolean {
+                    if (message != null &&
+                        message.messageLevel() ==
+                            android.webkit.ConsoleMessage.MessageLevel.ERROR
+                    ) {
+                        // Hanya pesan error dipotong, tanpa isi halaman,
+                        // cookie, atau token, untuk overlay diagnostik.
+                        museLastConsoleError = (message.message() ?: "-")
+                            .replace(Regex("[A-Za-z0-9_\-]{24,}"), "***")
+                            .take(90)
+                        updateDiagOverlay(spec)
+                    }
+                    return true
+                }
+
                 override fun onCreateWindow(
                     view: WebView,
                     isDialog: Boolean,
@@ -2182,6 +2356,27 @@ class AccountWebActivity : AppCompatActivity() {
                         // Halaman parkir tadi di-onPause: bangunkan viewer
                         // browser Muse agar menyambung ulang stream-nya.
                         created.evaluateJavascript(MUSE_VIEWER_WAKE_SCRIPT, null)
+                        if (spec.providerId == "muse") {
+                            // v0.9.25: panel viewer terbuka di halaman
+                            // parkir = socket stream hampir pasti mati.
+                            // Muat segar sekarang, jangan menunggu macet.
+                            created.evaluateJavascript(
+                                """(() => { try {
+                                  const t = (document.body && document.body.innerText) || '';
+                                  return /Menghubungkan ke browser|Connecting to (?:the )?browser|Kontrol browser|Browser control|Hentikan|chromewebdata/i.test(t);
+                                } catch (_) { return false; } })()""",
+                            ) { raw ->
+                                if (raw == "true" && !isDestroyed && !isFinishing &&
+                                    ownsMainView(created, spec)
+                                ) {
+                                    applyAndroidProxyIfNeeded(spec) {
+                                        if (!isDestroyed && !isFinishing &&
+                                            ownsMainView(created, spec)
+                                        ) created.reload()
+                                    }
+                                }
+                            }
+                        }
                         spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
                             created.evaluateJavascript(tzScript, null)
                         }
@@ -2653,51 +2848,29 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 if (spec.providerId == "muse" && mainInputEnabled) {
-                    // The spinner belongs to Muse's in-page live-browser
-                    // viewer, not the native page load. Recovery ladder
-                    // (v0.9.24; the old watchdog only renamed the reload
-                    // button, so a dead viewer socket spun forever):
-                    //  20s stuck -> wake the page (visibility/focus/online
-                    //    events + click an in-page reconnect button if the
-                    //    viewer offers one) so it re-establishes its stream
-                    //    without losing scroll position or a typed draft.
-                    //  45s stuck -> reload the page once, but ONLY when no
-                    //    composer draft exists, at most once per 3 minutes.
-                    //    With a draft, keep the old behaviour: offer the
-                    //    manual "Muat ulang browser" header button instead.
+                    // Watchdog viewer v0.9.25: teks macet SAJA cukup,
+                    // tanpa gerbang konteks (v0.9.24 kemungkinan tidak
+                    // pernah menembak karena kata konteks tidak terbaca).
+                    // Skrip ringan: innerText saja, tanpa memindai
+                    // 4.000 elemen shadow/iframe seperti sebelumnya.
+                    // Tangga pemulihan: wake 15 detik, lalu reload
+                    // bertahap maks 3x dengan jeda 30/60/120 detik.
+                    // Draf composer disimpan lokal dulu dan dipulihkan
+                    // sesudah reload, bukan alasan menahan reload.
                     mainWebView?.evaluateJavascript(
                         """
                         (() => {
                           try {
-                            const parts = [];
-                            const seen = new Set();
-                            let totalLen = 0;
-                            let visited = 0;
-                            const collect = (root, depth) => {
-                              if (!root || depth > 4 || seen.has(root) || totalLen > 200000) return;
-                              seen.add(root);
-                              const text = root.innerText || root.textContent || '';
-                              if (text) { parts.push(text); totalLen += text.length; }
-                              const els = root.querySelectorAll ? root.querySelectorAll('*') : [];
-                              for (const el of els) {
-                                if (++visited > 4000 || totalLen > 200000) return;
-                                if (el.shadowRoot) collect(el.shadowRoot, depth + 1);
-                                if (el.tagName === 'IFRAME') {
-                                  try { collect(el.contentDocument, depth + 1); } catch (_) {}
-                                }
-                              }
-                            };
-                            collect(document, 0);
-                            const t = parts.join('\n');
+                            const t = (document.body && document.body.innerText) || '';
                             const stuck = /Menghubungkan ke browser|Connecting to (?:the )?browser|Memuat tugas browser|Loading (?:the )?browser task/i.test(t);
-                            const viewerContext = t.includes('chromewebdata') || /Kontrol browser|Browser control|Anda memegang kendali|You(?:'re| are) in control|Hentikan|Stop/i.test(t);
-                            let draft = false;
+                            const viewer = stuck || /Kontrol browser|Browser control|chromewebdata/i.test(t);
+                            let draft = '';
                             for (const el of document.querySelectorAll('textarea, [contenteditable="true"]')) {
                               const v = el.tagName === 'TEXTAREA' ? el.value : el.innerText;
-                              if (v && v.trim().length > 0) { draft = true; break; }
+                              if (v && v.trim().length > 0) { draft = v.slice(0, 4000); break; }
                             }
-                            return JSON.stringify({ stuck: stuck && viewerContext, draft });
-                          } catch (_) { return JSON.stringify({ stuck: false, draft: true }); }
+                            return JSON.stringify({ stuck, viewer, draft });
+                          } catch (_) { return JSON.stringify({ stuck: false, viewer: false, draft: '' }); }
                         })()
                         """.trimIndent(),
                     ) { raw ->
@@ -2709,26 +2882,25 @@ class AccountWebActivity : AppCompatActivity() {
                         }.getOrNull()
                         val obj = decoded?.let { runCatching { JSONObject(it) }.getOrNull() }
                         val stuck = obj?.optBoolean("stuck", false) == true
-                        // Unknown draft state counts as a draft: never
-                        // auto-reload over text the user may have typed.
-                        val hasDraft = obj?.optBoolean("draft", true) != false
+                        museViewerActive = obj?.optBoolean("viewer", false) == true
+                        museViewerStuck = stuck
                         if (stuck) {
                             val now = android.os.SystemClock.elapsedRealtime()
                             if (museBrowserConnectFirstSeenMs == 0L) {
                                 museBrowserConnectFirstSeenMs = now
                             }
                             val stuckFor = now - museBrowserConnectFirstSeenMs
-                            if (stuckFor >= 20_000L && !museBrowserWakeAttempted) {
+                            if (stuckFor >= 15_000L && !museBrowserWakeAttempted) {
                                 museBrowserWakeAttempted = true
                                 mainWebView?.evaluateJavascript(MUSE_VIEWER_WAKE_SCRIPT, null)
                             }
-                            if (stuckFor >= 45_000L && !museBrowserReloadOffered) {
-                                museBrowserReloadOffered = true
+                            val delays = longArrayOf(30_000L, 60_000L, 120_000L)
+                            val attempt = museViewerReloadAttempts
+                            if (attempt < delays.size && stuckFor >= delays[attempt]) {
                                 val target = mainWebView
-                                if (!hasDraft && target != null &&
-                                    (museBrowserLastAutoReloadMs == 0L ||
-                                        now - museBrowserLastAutoReloadMs >= 180_000L)
-                                ) {
+                                if (target != null) {
+                                    saveComposerDraft(spec, obj?.optString("draft", "") ?: "")
+                                    museViewerReloadAttempts = attempt + 1
                                     museBrowserLastAutoReloadMs = now
                                     museBrowserConnectFirstSeenMs = 0L
                                     museBrowserWakeAttempted = false
@@ -2740,23 +2912,26 @@ class AccountWebActivity : AppCompatActivity() {
                                         ) return@applyAndroidProxyIfNeeded
                                         target.reload()
                                     }
-                                } else if (::refreshBtn.isInitialized) {
-                                    refreshBtn.text = "Muat ulang browser"
-                                    refreshBtn.contentDescription =
-                                        "Viewer browser macet. Ketuk untuk memuat ulang halaman secara manual"
                                 }
+                            } else if (attempt >= delays.size &&
+                                ::refreshBtn.isInitialized
+                            ) {
+                                refreshBtn.text = "Muat ulang browser"
+                                refreshBtn.contentDescription =
+                                    "Viewer browser macet. Ketuk untuk memuat ulang halaman secara manual"
                             }
                         } else {
                             museBrowserConnectFirstSeenMs = 0L
                             museBrowserWakeAttempted = false
-                            if (museBrowserReloadOffered) {
-                                museBrowserReloadOffered = false
-                                if (::refreshBtn.isInitialized) {
-                                    refreshBtn.text = "Muat ulang"
-                                    refreshBtn.contentDescription = "Muat ulang halaman"
-                                }
+                            museViewerReloadAttempts = 0
+                            if (::refreshBtn.isInitialized &&
+                                refreshBtn.text.toString() == "Muat ulang browser"
+                            ) {
+                                refreshBtn.text = "Muat ulang"
+                                refreshBtn.contentDescription = "Muat ulang halaman"
                             }
                         }
+                        updateDiagOverlay(spec)
                     }
                 }
                 val popup = popupWebView
@@ -2769,7 +2944,11 @@ class AccountWebActivity : AppCompatActivity() {
                         }
                     }
                 }
-                mainWebView?.evaluateJavascript(probeScript) { raw ->
+                probeCycleCount += 1
+                // v0.9.25: saat viewer aktif, probe identitas berat
+                // cukup 1 dari 4 siklus agar renderer HP tidak tersendat.
+                val skipHeavyProbe = museViewerActive && probeCycleCount % 4 != 0
+                if (!skipHeavyProbe) mainWebView?.evaluateJavascript(probeScript) { raw ->
                     if (identityProbeRunnable !== this ||
                         !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) return@evaluateJavascript
                     val parsed = parseProbeOutput(raw)
@@ -2899,7 +3078,10 @@ class AccountWebActivity : AppCompatActivity() {
         val spec = currentSpec
         val view = mainWebView
         snapshotLegacyVaultIfNeeded(spec, view?.url)
+        // v0.9.25: jangan parkir halaman dengan viewer browser aktif;
+        // socket stream-nya mati selama parkir dan muter selamanya.
         val retain = keepPage && supportsMultiProfile() && spec?.proxyUrl.isNullOrBlank() && mainInputEnabled &&
+            !museViewerActive &&
             popupWebView == null && committedAuthority != null &&
             view?.url?.let(Uri::parse)?.encodedAuthority == committedAuthority
         activeSessionGeneration.incrementAndGet()
@@ -2965,6 +3147,9 @@ class AccountWebActivity : AppCompatActivity() {
                 val cleanUa = sanitizeAndroidUserAgent(userAgentString)
                 if (cleanUa != userAgentString) {
                     userAgentString = cleanUa
+                }
+                if (!isPopup && spec.providerId == "muse" && desktopModeEnabled()) {
+                    userAgentString = DESKTOP_UA
                 }
             }
             if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
