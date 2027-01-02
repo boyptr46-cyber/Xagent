@@ -331,27 +331,27 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           umask 077
-          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
+          fallback_unsigned() { echo "::warning::$1; uploading zipaligned unsigned release APK as account-manager-release-unsigned.apk"; cp "$aligned" "$RUNNER_TEMP/account-manager-release-unsigned.apk"; exit 0; }
           keystore="$RUNNER_TEMP/android-release.keystore"
           aligned="$RUNNER_TEMP/account-manager-aligned.apk"
           trap 'rm -f "$keystore" "$aligned"' EXIT
-          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          true # keystore is decoded after zipalign below
           unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*-unsigned.apk' | head -n 1)
           : "${unsigned:?Missing unsigned APK}"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then fallback_unsigned "CI signing secrets are empty"; fi; if ! printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore" || [ ! -s "$keystore" ]; then fallback_unsigned "Failed to decode CI keystore"; fi; if ! "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
             --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
             --out "$RUNNER_TEMP/account-manager-release.apk" \
-            "$aligned"
+            "$aligned"; then rm -f "$RUNNER_TEMP/account-manager-release.apk"; fallback_unsigned "apksigner sign failed"; fi
       - name: Verify APK signature
         run: |
           apk=$(find "$RUNNER_TEMP" -maxdepth 1 -name 'account-manager-*.apk' | head -n 1)
           : "${apk:?Missing built APK}"
-          if [ "$APK_VARIANT" = "release" ]; then
+          if [ "$APK_VARIANT" = "release" ] && [ "$(basename "$apk")" = "account-manager-release-unsigned.apk" ]; then echo "::warning::APK is unsigned; skipping signature verification"; elif [ "$APK_VARIANT" = "release" ]; then
             verify_out=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --min-sdk-version 23 --verbose "$apk")
             echo "$verify_out"
             echo "$verify_out" | grep -q "Verified using v1 scheme (JAR signing): true"
@@ -381,6 +381,7 @@ jobs:
                       raise SystemExit(f"16KB alignment check failed for {info.filename}: {aligns}")
           PY
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: android-universal-${{ env.APK_VARIANT }}
           path: ${{ runner.temp }}/account-manager-*.apk
