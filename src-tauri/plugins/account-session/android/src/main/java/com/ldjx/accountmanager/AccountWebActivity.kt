@@ -117,6 +117,8 @@ class AccountWebActivity : AppCompatActivity() {
     private var mainLoadErrorShown: Boolean = false
     private var museBrowserConnectFirstSeenMs: Long = 0L
     private var museBrowserReloadOffered: Boolean = false
+    private var museBrowserWakeAttempted: Boolean = false
+    private var museBrowserLastAutoReloadMs: Long = 0L
     private var probeAwaitingConfirm: Boolean = false
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
@@ -574,6 +576,32 @@ class AccountWebActivity : AppCompatActivity() {
 
         private const val ANDROID_DOWNLOAD_BRIDGE_NAME = "__maamAndroidDownload"
         private const val MAX_BLOB_DOWNLOAD_BYTES = 256L * 1024L * 1024L
+
+        // Wake Muse's in-page live-browser viewer (v0.9.24): a parked or
+        // backgrounded WebView is onPause()d, which can kill the viewer's
+        // stream socket; on return the page may sit on "Menghubungkan ke
+        // browser" forever because nothing tells it to reconnect. Fire the
+        // same signals a real tab refocus produces, and click an in-page
+        // reconnect/retry button when the viewer offers one. Never clicks
+        // Stop/Hentikan or Browser control.
+        private const val MUSE_VIEWER_WAKE_SCRIPT = """
+            (() => {
+              try {
+                document.dispatchEvent(new Event('visibilitychange'));
+                window.dispatchEvent(new Event('focus'));
+                window.dispatchEvent(new Event('online'));
+                window.dispatchEvent(new Event('pageshow'));
+                const btns = document.querySelectorAll('button, [role="button"]');
+                for (const b of btns) {
+                  const label = (b.innerText || b.getAttribute('aria-label') || '').trim();
+                  if (/^(hubungkan ulang|reconnect|coba lagi|try again|muat ulang browser|reload browser)$/i.test(label)) {
+                    b.click();
+                    break;
+                  }
+                }
+              } catch (_) {}
+            })();
+        """
 
         // Chat scroll anchoring (v0.9.18): opening a chat lands on the last
         // message (bottom), stays there while content loads, but never
@@ -1399,6 +1427,9 @@ class AccountWebActivity : AppCompatActivity() {
             applyAndroidProxyIfNeeded(spec) {}
         }
         mainWebView?.onResume()
+        if (currentSpec?.providerId == "muse") {
+            mainWebView?.evaluateJavascript(MUSE_VIEWER_WAKE_SCRIPT, null)
+        }
         popupWebView?.onResume()
         if (mainInputEnabled) spec?.let(::startIdentityProbeLoop)
     }
@@ -1544,6 +1575,7 @@ class AccountWebActivity : AppCompatActivity() {
                 // Manual reload only: clear any stuck-viewer offer first.
                 museBrowserConnectFirstSeenMs = 0L
                 museBrowserReloadOffered = false
+                museBrowserWakeAttempted = false
                 if (::refreshBtn.isInitialized) {
                     refreshBtn.text = "Muat ulang"
                     refreshBtn.contentDescription = "Muat ulang halaman"
@@ -1865,6 +1897,7 @@ class AccountWebActivity : AppCompatActivity() {
         mainLoadErrorShown = false
         museBrowserConnectFirstSeenMs = 0L
         museBrowserReloadOffered = false
+        museBrowserWakeAttempted = false
         hideMainLoadError()
         loadingView.visibility = View.VISIBLE
 
@@ -2146,6 +2179,9 @@ class AccountWebActivity : AppCompatActivity() {
                             created.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                         }
                         created.onResume()
+                        // Halaman parkir tadi di-onPause: bangunkan viewer
+                        // browser Muse agar menyambung ulang stream-nya.
+                        created.evaluateJavascript(MUSE_VIEWER_WAKE_SCRIPT, null)
                         spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
                             created.evaluateJavascript(tzScript, null)
                         }
@@ -2158,6 +2194,7 @@ class AccountWebActivity : AppCompatActivity() {
                         // stale, the user can tap Muat ulang manually.
                         museBrowserConnectFirstSeenMs = 0L
                         museBrowserReloadOffered = false
+                        museBrowserWakeAttempted = false
                         if (spec.providerId == "muse" || spec.providerId == "hark" ||
                             spec.providerId == "cue" || spec.providerId == "telegram"
                         ) {
@@ -2617,11 +2654,17 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 if (spec.providerId == "muse" && mainInputEnabled) {
                     // The spinner belongs to Muse's in-page live-browser
-                    // viewer, not the native page load. NEVER reload the
-                    // chat page automatically for it: a forced reload moves
-                    // the chat, loses scroll position and any typed draft.
-                    // If the viewer stays stuck for 30s, only offer a manual
-                    // reload via the header button; the user decides.
+                    // viewer, not the native page load. Recovery ladder
+                    // (v0.9.24; the old watchdog only renamed the reload
+                    // button, so a dead viewer socket spun forever):
+                    //  20s stuck -> wake the page (visibility/focus/online
+                    //    events + click an in-page reconnect button if the
+                    //    viewer offers one) so it re-establishes its stream
+                    //    without losing scroll position or a typed draft.
+                    //  45s stuck -> reload the page once, but ONLY when no
+                    //    composer draft exists, at most once per 3 minutes.
+                    //    With a draft, keep the old behaviour: offer the
+                    //    manual "Muat ulang browser" header button instead.
                     mainWebView?.evaluateJavascript(
                         """
                         (() => {
@@ -2648,23 +2691,56 @@ class AccountWebActivity : AppCompatActivity() {
                             const t = parts.join('\n');
                             const stuck = /Menghubungkan ke browser|Connecting to (?:the )?browser|Memuat tugas browser|Loading (?:the )?browser task/i.test(t);
                             const viewerContext = t.includes('chromewebdata') || /Kontrol browser|Browser control|Anda memegang kendali|You(?:'re| are) in control|Hentikan|Stop/i.test(t);
-                            return stuck && viewerContext;
-                          } catch (_) { return false; }
+                            let draft = false;
+                            for (const el of document.querySelectorAll('textarea, [contenteditable="true"]')) {
+                              const v = el.tagName === 'TEXTAREA' ? el.value : el.innerText;
+                              if (v && v.trim().length > 0) { draft = true; break; }
+                            }
+                            return JSON.stringify({ stuck: stuck && viewerContext, draft });
+                          } catch (_) { return JSON.stringify({ stuck: false, draft: true }); }
                         })()
                         """.trimIndent(),
                     ) { raw ->
                         if (identityProbeRunnable !== this ||
                             !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)
                         ) return@evaluateJavascript
-                        if (raw == "true") {
+                        val decoded = runCatching {
+                            org.json.JSONTokener(raw ?: "").nextValue() as? String
+                        }.getOrNull()
+                        val obj = decoded?.let { runCatching { JSONObject(it) }.getOrNull() }
+                        val stuck = obj?.optBoolean("stuck", false) == true
+                        // Unknown draft state counts as a draft: never
+                        // auto-reload over text the user may have typed.
+                        val hasDraft = obj?.optBoolean("draft", true) != false
+                        if (stuck) {
                             val now = android.os.SystemClock.elapsedRealtime()
                             if (museBrowserConnectFirstSeenMs == 0L) {
                                 museBrowserConnectFirstSeenMs = now
-                            } else if (now - museBrowserConnectFirstSeenMs >= MAIN_LOAD_TIMEOUT_MS &&
-                                !museBrowserReloadOffered
-                            ) {
+                            }
+                            val stuckFor = now - museBrowserConnectFirstSeenMs
+                            if (stuckFor >= 20_000L && !museBrowserWakeAttempted) {
+                                museBrowserWakeAttempted = true
+                                mainWebView?.evaluateJavascript(MUSE_VIEWER_WAKE_SCRIPT, null)
+                            }
+                            if (stuckFor >= 45_000L && !museBrowserReloadOffered) {
                                 museBrowserReloadOffered = true
-                                if (::refreshBtn.isInitialized) {
+                                val target = mainWebView
+                                if (!hasDraft && target != null &&
+                                    (museBrowserLastAutoReloadMs == 0L ||
+                                        now - museBrowserLastAutoReloadMs >= 180_000L)
+                                ) {
+                                    museBrowserLastAutoReloadMs = now
+                                    museBrowserConnectFirstSeenMs = 0L
+                                    museBrowserWakeAttempted = false
+                                    // Fail-closed: pasang ulang proxy akun
+                                    // sebelum memuat ulang.
+                                    applyAndroidProxyIfNeeded(spec) {
+                                        if (isDestroyed || isFinishing ||
+                                            !ownsMainView(target, spec)
+                                        ) return@applyAndroidProxyIfNeeded
+                                        target.reload()
+                                    }
+                                } else if (::refreshBtn.isInitialized) {
                                     refreshBtn.text = "Muat ulang browser"
                                     refreshBtn.contentDescription =
                                         "Viewer browser macet. Ketuk untuk memuat ulang halaman secara manual"
@@ -2672,6 +2748,7 @@ class AccountWebActivity : AppCompatActivity() {
                             }
                         } else {
                             museBrowserConnectFirstSeenMs = 0L
+                            museBrowserWakeAttempted = false
                             if (museBrowserReloadOffered) {
                                 museBrowserReloadOffered = false
                                 if (::refreshBtn.isInitialized) {
