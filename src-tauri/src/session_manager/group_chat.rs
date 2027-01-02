@@ -55,7 +55,8 @@ impl SessionManager {
   }
 
   pub(super) fn is_account_group_eligible(acc: &AccountRecord, now: u64) -> bool {
-    resolve_provider(&acc.provider_id).is_some_and(|s| s.info.enabled)
+    !acc.provider_id.is_telegram()
+      && resolve_provider(&acc.provider_id).is_some_and(|s| s.info.enabled)
       && acc.auth_state == AuthState::Authenticated
       && acc.cookie_expires_at_ms.is_none_or(|exp| exp > now)
   }

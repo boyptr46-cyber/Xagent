@@ -2010,7 +2010,7 @@ class AccountWebActivity : AppCompatActivity() {
                     }
                     view.evaluateJavascript(BLOB_DOWNLOAD_INIT_SCRIPT, null)
                     if (spec.providerId == "muse" || spec.providerId == "hark" ||
-                        spec.providerId == "cue"
+                        spec.providerId == "cue" || spec.providerId == "telegram"
                     ) {
                         view.evaluateJavascript(CHAT_SCROLL_ANCHOR_SCRIPT, null)
                         evaluateAutoTranslateScript(view)
@@ -2159,7 +2159,7 @@ class AccountWebActivity : AppCompatActivity() {
                         museBrowserConnectFirstSeenMs = 0L
                         museBrowserReloadOffered = false
                         if (spec.providerId == "muse" || spec.providerId == "hark" ||
-                            spec.providerId == "cue"
+                            spec.providerId == "cue" || spec.providerId == "telegram"
                         ) {
                             created.evaluateJavascript(CHAT_SCROLL_ANCHOR_SCRIPT, null)
                             evaluateAutoTranslateScript(created)

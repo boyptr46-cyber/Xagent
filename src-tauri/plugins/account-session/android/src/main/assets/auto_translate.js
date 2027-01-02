@@ -14,7 +14,7 @@
   try {
     if (window.__maamAutoTranslate) { window.__maamAutoTranslate.refresh(); return; }
     const host = (location.hostname || '').toLowerCase();
-    const chatHost = /(^|\.)(muse\.ai|hark\.com|cue\.ai)$/.test(host) ||
+    const chatHost = /(^|\.)(muse\.ai|hark\.com|cue\.ai|telegram\.org)$/.test(host) ||
       host.includes('muse') || host.includes('hark');
     if (!chatHost) return;
     const LS_KEY = 'maam.autoTranslate.read';
@@ -310,7 +310,7 @@
     const SKIP = 'textarea,input,button,nav,header,footer,code,pre,script,style,#maam-translate-bar,#maam-translate-preview,.maam-translation,[contenteditable="true"]';
     const scan = () => {
       if (!readOn || !document.body) return;
-      const blocks = document.querySelectorAll('main p, main li, [role="main"] p, [role="main"] li, article p, article li');
+      const blocks = document.querySelectorAll('main p, main li, [role="main"] p, [role="main"] li, article p, article li, .Message .text-content, .message .text-content, .bubble .message');
       let added = 0;
       for (const el of blocks) {
         if (added >= 12) break;

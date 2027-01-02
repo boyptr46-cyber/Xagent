@@ -1922,6 +1922,7 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
   dot: { src: "/logos/dot.png", fullBleed: false },
   gemini: { src: "/logos/gemini.svg", fullBleed: true },
+  telegram: { src: "/logos/telegram.svg", fullBleed: true },
 };
 
 const UNSUPPORTED_BUILTIN_PROVIDER_IDS = new Set(["grok", "instinct", "gemini"]);
@@ -7493,6 +7494,7 @@ function findAccountPageError(
 }
 
 function isAccountGroupEligible(state: ManagerSnapshot, acc: AccountRecord): boolean {
+  if (acc.providerId === "telegram") return false;
   const provider = state.providers.find((p) => p.id === acc.providerId);
   if (!provider || !provider.enabled) return false;
   if (acc.authState !== "authenticated") return false;
@@ -11544,7 +11546,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
           <div class="modal-title">${title}</div>
-          ${creating && hasProExtensions() ? `
+          ${creating && hasProExtensions() && targetProvider.id !== "telegram" ? `
             <div class="settings-tabs" role="tablist" style="margin-bottom:10px;">
               <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("单个创建")}</button>
               <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
@@ -11632,7 +11634,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </label>
           ` : ""}
           ${cookieInfo ? `<div class="cookie-detail-box ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.detailText)}</span></div>` : ""}
-          ${isBatch ? `
+          ${targetProvider.id === "telegram" ? `
+            <div class="modal-hint">Login Telegram langsung di tab profil ini (nomor HP / QR dari aplikasi Telegram kamu). Kode OTP jangan dibagikan ke siapa pun. Tiap profil Telegram sesinya terpisah.</div>
+          ` : isBatch ? `
             <div class="cookie-import-section">
               <div class="setting-field-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
                 <label class="modal-desc" for="modal-batch-cookie-input" style="margin:0;">${tHtml("批量粘贴或导入多份 Cookie（每行 1 个账号，或用 --- 分隔 Netscape / JSON）")}</label>

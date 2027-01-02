@@ -31,6 +31,10 @@ impl ProviderId {
     Self("gemini".to_string())
   }
 
+  pub fn telegram() -> Self {
+    Self("telegram".to_string())
+  }
+
   pub fn api() -> Self {
     Self("api".to_string())
   }
@@ -67,6 +71,10 @@ impl ProviderId {
     self.0 == "gemini"
   }
 
+  pub fn is_telegram(&self) -> bool {
+    self.0 == "telegram"
+  }
+
   pub fn is_api(&self) -> bool {
     self.0 == "api"
   }
@@ -83,7 +91,7 @@ impl ProviderId {
   pub fn is_builtin(&self) -> bool {
     matches!(
       self.as_str(),
-      "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini" | "instinct" | "grok"
+      "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini" | "instinct" | "grok" | "telegram"
     )
   }
 
@@ -379,6 +387,27 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         "content-push.googleapis.com".to_string(),
       ],
     },
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId::telegram(),
+        name: "Telegram".to_string(),
+        short_name: "Telegram".to_string(),
+        enabled: true,
+        status_text: "Web resmi, sesi terpisah per profil".to_string(),
+        entry_url: "https://web.telegram.org/k/".to_string(),
+        homepage_url: "https://web.telegram.org/k/".to_string(),
+        callback_origins: vec!["https://web.telegram.org".to_string()],
+        verified_methods: vec!["phone".to_string(), "qr".to_string()],
+        is_custom: false,
+      },
+      allowed_hosts: vec![
+        "telegram.org".to_string(),
+        "t.me".to_string(),
+        "telegram.me".to_string(),
+        "telegram-cdn.org".to_string(),
+        "telesco.pe".to_string(),
+      ],
+    },
   ]
 }
 
@@ -548,4 +577,32 @@ pub fn is_verified_callback_origin(spec: &ProviderSpec, url: &Url) -> bool {
     .callback_origins
     .iter()
     .any(|allowed| allowed.eq_ignore_ascii_case(&origin))
+}
+
+#[cfg(test)]
+mod telegram_tests {
+  use super::*;
+
+  #[test]
+  fn telegram_provider_resolves_official_web() {
+    let id = ProviderId::parse("telegram").expect("telegram id");
+    assert!(id.is_telegram() && id.is_builtin());
+    let spec = resolve_provider(&id).expect("telegram spec");
+    assert_eq!(spec.info.entry_url, "https://web.telegram.org/k/");
+    assert!(spec.info.enabled);
+    for host in ["web.telegram.org", "t.me", "telegram-cdn.org"] {
+      assert!(
+        spec.allowed_hosts.iter().any(|h| host_matches(host, h)),
+        "host {host} harus diizinkan"
+      );
+    }
+    assert!(!spec.allowed_hosts.iter().any(|h| host_matches("evil.example", h)));
+  }
+
+  #[test]
+  fn old_providers_still_resolve() {
+    for id in ["muse", "hark", "cue", "xiaodou", "dot", "gemini"] {
+      assert!(resolve_provider(&ProviderId::parse(id).unwrap()).is_some(), "{id}");
+    }
+  }
 }
